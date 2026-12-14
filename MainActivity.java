@@ -192,7 +192,11 @@ public class MainActivity extends AppCompatActivity {
                 if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
                     Uri uri = result.getData().getData();
                     if (uri != null && currentCharacter != null) {
-                        writeJsonToUri(uri, currentCharacter.toJson().toString(2));
+                        try {
+                            writeJsonToUri(uri, currentCharacter.toJson().toString(2));
+                        } catch (JSONException e) {
+                            Toast.makeText(this, "Erreur lors de la génération du JSON", Toast.LENGTH_SHORT).show();
+                        }
                     }
                 }
             }
