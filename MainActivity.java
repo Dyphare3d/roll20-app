@@ -163,7 +163,7 @@ public class MainActivity extends AppCompatActivity {
                 if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
                     Uri uri = result.getData().getData();
                     if (uri != null && currentCharacter != null) {
-                        writeTextToUri(uri, currentCharacter.toJson().toString(2));
+                        exportCharacterToUri(uri);
                     }
                 }
             }
@@ -1594,6 +1594,15 @@ public class MainActivity extends AppCompatActivity {
             }
         } catch (IOException e) {
             Toast.makeText(this, "Erreur d'exportation", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void exportCharacterToUri(Uri uri) {
+        try {
+            String json = currentCharacter.toJson().toString(2);
+            writeTextToUri(uri, json);
+        } catch (JSONException e) {
+            Toast.makeText(this, "Erreur de conversion en JSON", Toast.LENGTH_SHORT).show();
         }
     }
 
