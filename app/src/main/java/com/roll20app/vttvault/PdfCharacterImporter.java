@@ -2,11 +2,23 @@ package com.roll20app.vttvault;
 
 import android.content.Context;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Rect;
+import android.graphics.pdf.PdfRenderer;
 import android.net.Uri;
+import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
 
+import com.google.android.gms.tasks.Tasks;
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.Text;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.TextRecognizer;
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader;
 import com.tom_roush.pdfbox.pdmodel.PDDocument;
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle;
 import com.tom_roush.pdfbox.text.PDFTextStripper;
 import com.tom_roush.pdfbox.text.TextPosition;
 
@@ -14,19 +26,38 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.Closeable;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
+import java.util.concurrent.ExecutionException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+/**
+ * Extraction d'une fiche de personnage D&D 5e imprimée depuis Roll20 (gabarit « D&D 5E by Roll20 »,
+ * interface française) vers le JSON de {@link CharacterSheet}.
+ *
+ * Fonctionne entièrement hors ligne :
+ * - PDF avec texte (impression Chrome/Firefox) : texte et positions lus par PDFBox ;
+ * - PDF sans texte (ex. « Microsoft Print to PDF », glyphes vectorisés) : rendu des pages par
+ *   PdfRenderer puis OCR embarqué ML Kit.
+ * Les deux sources produisent des mots positionnés, analysés par le même parseur qui se repère aux
+ * libellés de la fiche. Les pastilles de maîtrise (dessins, pas du texte) sont lues dans l'image.
+ *
+ * Aucune valeur n'est devinée : ce qui est illisible, tronqué ou absent est signalé dans
+ * {@link ImportResult#warnings}.
+ */
 public final class PdfCharacterImporter {
 
     public static class ImportResult {
@@ -35,191 +66,253 @@ public final class PdfCharacterImporter {
         public final String extractedText;
         public final int pageCount;
         public final boolean hadSelectableText;
+        public final boolean usedOcr;
+        public final List<String> warnings;
 
         public ImportResult(
                 CharacterSheet sheet,
                 JSONObject jsonPayload,
                 String extractedText,
                 int pageCount,
-                boolean hadSelectableText
+                boolean hadSelectableText,
+                boolean usedOcr,
+                List<String> warnings
         ) {
             this.sheet = sheet;
             this.jsonPayload = jsonPayload;
             this.extractedText = extractedText;
             this.pageCount = pageCount;
             this.hadSelectableText = hadSelectableText;
+            this.usedOcr = usedOcr;
+            this.warnings = Collections.unmodifiableList(new ArrayList<>(warnings));
         }
     }
 
-    private static final class PositionedToken {
+    // ------------------------------------------------------------------------------------------
+    // Modèle de mise en page : coordonnées en fraction de la page (0..1), origine en haut à gauche.
+    // ------------------------------------------------------------------------------------------
+
+    static final class Word {
         final String text;
-        final float x;
-        final float y;
-        final float pageWidth;
+        final float x0, x1, y0, y1;
 
-        PositionedToken(String text, float x, float y, float pageWidth) {
+        Word(String text, float x0, float x1, float y0, float y1) {
             this.text = text;
-            this.x = x;
-            this.y = y;
-            this.pageWidth = pageWidth > 0 ? pageWidth : 612f;
+            this.x0 = x0;
+            this.x1 = x1;
+            this.y0 = y0;
+            this.y1 = y1;
+        }
+
+        float yc() { return (y0 + y1) / 2f; }
+        float h() { return Math.max(0.004f, y1 - y0); }
+    }
+
+    static final class Line {
+        final List<Word> words = new ArrayList<>();
+        float x0 = 1f, x1 = 0f, y0 = 1f, y1 = 0f;
+
+        void add(Word w) {
+            words.add(w);
+            x0 = Math.min(x0, w.x0);
+            x1 = Math.max(x1, w.x1);
+            y0 = Math.min(y0, w.y0);
+            y1 = Math.max(y1, w.y1);
+        }
+
+        float yc() { return (y0 + y1) / 2f; }
+
+        String text() {
+            StringBuilder sb = new StringBuilder();
+            for (Word w : words) {
+                if (sb.length() > 0) sb.append(' ');
+                sb.append(w.text);
+            }
+            return sb.toString().trim();
         }
     }
 
-    private static final class PageZones {
-        final int pageNumber;
-        final List<String> leftCol;
-        final List<String> centerCol;
-        final List<String> rightCol;
-        final List<String> allLines;
+    static final class Box {
+        final float x0, x1, y0, y1;
 
-        PageZones(
-                int pageNumber,
-                List<String> leftCol,
-                List<String> centerCol,
-                List<String> rightCol,
-                List<String> allLines
-        ) {
-            this.pageNumber = pageNumber;
-            this.leftCol = leftCol;
-            this.centerCol = centerCol;
-            this.rightCol = rightCol;
-            this.allLines = allLines;
+        Box(float x0, float x1, float y0, float y1) {
+            this.x0 = x0;
+            this.x1 = x1;
+            this.y0 = y0;
+            this.y1 = y1;
         }
     }
 
-    private static final List<String> KNOWN_CLASSES = Arrays.asList(
-            "Thanatomancer Artificer", "Barde", "Bard", "Pugiliste", "Pugilist",
-            "Artificier", "Artificer", "Clerc", "Cleric", "Magicien", "Wizard",
-            "Ensorceleur", "Sorcerer", "Occultiste", "Warlock", "Druide", "Druid",
-            "Paladin", "Guerrier", "Fighter", "Barbare", "Barbarian",
-            "Roublard", "Rogue", "Moine", "Monk", "Rôdeur", "Ranger"
-    );
+    static final class Page {
+        final int index;
+        final List<Word> words;
+        final boolean fromOcr;
 
-    private static final List<String> KNOWN_RACES = Arrays.asList(
-            "Né-de-dracoliche", "Éthérien Lumineux", "Éthérien Jumineux",
-            "Lié à l'ombre", "Greffé", "Demi-Elfe", "Demi-Orc",
-            "Drakéide", "Tieffelin", "Halfelin", "Humain", "Elfe", "Nain", "Gnome"
-    );
+        Page(int index, List<Word> words, boolean fromOcr) {
+            this.index = index;
+            this.words = words;
+            this.fromOcr = fromOcr;
+        }
+    }
 
-    private static final List<String> KNOWN_ALIGNMENTS = Arrays.asList(
-            "Loyal bon", "Neutre bon", "Chaotique bon",
-            "Loyal neutre", "Neutre strict", "Neutre", "Chaotique neutre",
-            "Loyal mauvais", "Neutre mauvais", "Chaotique mauvais"
-    );
+    /** Image d'une page rendue (pour l'OCR et la lecture des pastilles). */
+    interface PageImage {
+        int width();
+        int height();
+        /** Luminance 0 (noir) .. 255 (blanc). */
+        int luminance(int x, int y);
+    }
 
-    private static final List<String> KNOWN_SPELLS = Arrays.asList(
-            "Contact glacial", "Protection contre les armes", "Illusion mineure",
-            "Sommeil", "Fou rire de Tasha", "Héroïsme", "Murmures dissonants",
-            "Réparation", "Malcorith's Grim Gaze", "Trait de feu", "Toll the Dead",
-            "Soul Scythe", "Identification", "Catapulte", "Alarme", "Graisse",
-            "False Life", "Inflict Wounds", "Thaumaturgie", "Flamme sacrée",
-            "Assistance", "Bénédiction", "Mot de guérison", "Flamme lugubre",
-            "Fléau", "Soins", "Cérémonie", "Sanctuaire", "Purify Food and Drink",
-            "Bouclier de la foi", "Trait de décomposition", "Detect Evil and Good",
-            "Détection de la magie", "Blessure", "Éclair traçant", "Calm Emotions",
-            "Silence", "Hold Person", "Prayer of Healing"
-    );
+    /** Fournit le rendu raster des pages ; implémentation Android : {@link AndroidPageRenderer}. */
+    interface PageRenderer extends Closeable {
+        PageImage render(int pageIndex) throws IOException;
+    }
 
-    private static final List<String> CANTRIP_NAMES = Arrays.asList(
-            "Contact glacial", "Protection contre les armes", "Illusion mineure",
-            "Réparation", "Malcorith's Grim Gaze", "Trait de feu", "Toll the Dead",
-            "Soul Scythe", "Thaumaturgie", "Flamme sacrée", "Assistance"
-    );
+    /** Reconnaissance de texte sur une image de page ; implémentation Android : {@link MlKitOcrEngine}. */
+    interface OcrEngine extends Closeable {
+        List<Word> recognize(PageImage image) throws IOException;
 
-    private static final List<String> KNOWN_FEATURES = Arrays.asList(
-            "Ascendance draconique (Airain)",
-            "Connaissance arcanique",
-            "Vision dans le noir",
-            "Touché par les tombes (Gravetouched)",
-            "Résistance draconique",
-            "Arme de souffle",
-            "Incantation",
-            "Inspiration bardique (d6)",
-            "Touche-à-tout",
-            "Chant reposant",
-            "Voile d'ombre",
-            "Fantôme dans la machine",
-            "Amélioration mécanique",
-            "Accointances avec la pègre",
-            "Wraith's Reflex (1 Mortis, réaction)",
-            "Artificiel vivant",
-            "Veil Techniques (Mortis)",
-            "Bricolage magique",
-            "Imprégnation d'objet",
-            "Corrupting Essence (1 Mortis)",
-            "Précision du prédateur",
-            "Résilience cousue dans la chair",
-            "Type de créature (Créature artificielle)",
-            "Tête Dure (Iron Chin)",
-            "Reconstruction adaptative",
-            "Harmonisation symbiotique",
-            "Intention masquée",
-            "Origines disparates",
-            "Pugilat",
-            "Connexion",
-            "Connaissance des rue",
-            "Amoché mais debout",
-            "Sorts du domaine de la Relique vivante",
-            "Ouïe éthérée",
-            "Résilience lunaire",
-            "Rayonnement lunaire",
-            "Réapprovisionnement divin",
-            "Héritage sacré",
-            "Conduit divin: vague de pureté",
-            "Affinité avec l'énergie négative",
-            "Conduit divin: renvoi des morts-vivants",
-            "Chercheur",
-            "Conduit divin",
-            "Rituel",
-            "Incarnation divine",
-            "Incorporel"
-    );
+        /** OCR agrandi d'une zone (fractions de page) ; coordonnées rendues en fractions de page. */
+        List<Word> recognizeRegion(PageImage image, Box region) throws IOException;
+    }
 
-    private static final Pattern SAVE_OR_SKILL_PREFIX = Pattern.compile(
-            "^[O•●]?\\s*-?\\d+\\s+(Force|Dextérité|Constitution|Intelligence|Sagesse|Charisme|Acrobaties|Dressage|Arcanes|Athlétisme|Tromperie|Histoire|Perspicacité|Intimidation|Investigation|Médecine|Nature|Perception|Persuasion|Religion|Escamotage|Discrétion|Survie)\\b",
-            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
-    );
+    // ------------------------------------------------------------------------------------------
+    // Référentiels (libellés imprimés par la fiche Roll20, noms officiels des classes)
+    // ------------------------------------------------------------------------------------------
 
-    private static final Pattern SPELL_HEADER_LINE = Pattern.compile(
-            "^(abjuration|conjuration|divination|enchantment|evocation|illusion|necromancy|transmutation)\\s+(cantrip|[0-9])$",
+    private static final String[] ABILITY_KEYS = CharacterSheet.ABILITY_KEYS;
+    private static final String[] ABILITY_LABELS = CharacterSheet.ABILITY_LABELS;
+    private static final String[] SAVE_NAMES = {"Force", "Dextérité", "Constitution", "Intelligence", "Sagesse", "Charisme"};
+    private static final String[][] COIN_DEFS = {{"cp", "CP"}, {"sp", "SP"}, {"ep", "EP"}, {"gp", "GP"}, {"pp", "PP"}};
+
+    /** Classes officielles : nom anglais (tel qu'imprimé par Roll20) -> nom français utilisé par l'app. */
+    private static final Map<String, String> OFFICIAL_CLASSES = new LinkedHashMap<>();
+
+    static {
+        String[][] pairs = {
+                {"Artificer", "Artificier"}, {"Barbarian", "Barbare"}, {"Bard", "Barde"},
+                {"Cleric", "Clerc"}, {"Druid", "Druide"}, {"Fighter", "Guerrier"},
+                {"Monk", "Moine"}, {"Paladin", "Paladin"}, {"Ranger", "Rôdeur"},
+                {"Rogue", "Roublard"}, {"Sorcerer", "Ensorceleur"}, {"Warlock", "Occultiste"},
+                {"Wizard", "Magicien"}
+        };
+        for (String[] p : pairs) {
+            OFFICIAL_CLASSES.put(norm(p[0]), p[1]);
+            OFFICIAL_CLASSES.put(norm(p[1]), p[1]);
+        }
+    }
+
+    private static final Pattern SPELL_HEADER = Pattern.compile(
+            "^(abjuration|conjuration|divination|enchantment|evocation|illusion|necromancy|transmutation)\\s*(cantrip|[0-9])$",
             Pattern.CASE_INSENSITIVE
     );
 
+    private static final String[][] SPELL_FIELDS = {
+            {"DUREE D'INCANTATION", "Durée d'incantation"},
+            {"PORTEE", "Portée"},
+            {"CIBLE", "Cible"},
+            {"COMPOSANTES", "Composantes"},
+            {"DUREE", "Durée"},
+            {"DESCRIPTION", "Description"}
+    };
+
+    private static final Pattern INT_TOKEN = Pattern.compile("^[+-]?\\d{1,7}$");
+    private static final String TRUNCATION = "…";
+
     private PdfCharacterImporter() {}
+
+    // ------------------------------------------------------------------------------------------
+    // Points d'entrée
+    // ------------------------------------------------------------------------------------------
 
     public static ImportResult importFromPdfUri(Context context, Uri uri) throws IOException {
         PDFBoxResourceLoader.init(context.getApplicationContext());
         String displayName = queryDisplayName(context, uri);
 
-        StringBuilder structuredBuilder = new StringBuilder();
-        int pages = 0;
-
-        try (InputStream inputStream = context.getContentResolver().openInputStream(uri)) {
-            if (inputStream == null) {
-                throw new IOException("Impossible d'ouvrir le flux du fichier PDF.");
+        // PdfRenderer exige un fichier navigable : copie locale temporaire du document.
+        File tmp = File.createTempFile("import_", ".pdf", context.getCacheDir());
+        try {
+            try (InputStream in = context.getContentResolver().openInputStream(uri);
+                 OutputStream out = new FileOutputStream(tmp)) {
+                if (in == null) {
+                    throw new IOException("Impossible d'ouvrir le flux du fichier PDF.");
+                }
+                byte[] buf = new byte[16 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
             }
-            try (PDDocument doc = PDDocument.load(inputStream)) {
-                pages = doc.getNumberOfPages();
-                if (!doc.isEncrypted()) {
-                    for (int p = 1; p <= pages; p++) {
-                        List<PositionedToken> tokens = extractPageTokens(doc, p);
-                        PageZones zones = buildPageZones(p, tokens);
-                        structuredBuilder.append("=== PAGE ").append(p).append(" ===\n");
-                        for (String line : zones.allLines) {
-                            structuredBuilder.append(line).append('\n');
-                        }
-                        structuredBuilder.append('\n');
+            PageRenderer renderer = null;
+            try {
+                renderer = new AndroidPageRenderer(tmp);
+            } catch (IOException | RuntimeException ignored) {
+                // Sans rendu : ni OCR ni pastilles ; signalé par importFromFile.
+            }
+            try (OcrEngine ocr = new MlKitOcrEngine()) {
+                return importFromFile(tmp, displayName, renderer, ocr);
+            } finally {
+                if (renderer != null) renderer.close();
+            }
+        } finally {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+        }
+    }
+
+    /** Cœur de l'import, indépendant de la source Android (utilisé aussi par les tests JVM). */
+    static ImportResult importFromFile(File pdf, String displayName, PageRenderer renderer, OcrEngine ocr) throws IOException {
+        List<String> warnings = new ArrayList<>();
+        List<Page> pages = new ArrayList<>();
+        boolean hadText = false;
+        boolean usedOcr = false;
+        int pageCount;
+
+        try (PDDocument doc = PDDocument.load(pdf)) {
+            if (doc.isEncrypted()) {
+                throw new IOException("PDF chiffré : import impossible.");
+            }
+            pageCount = doc.getNumberOfPages();
+            for (int p = 0; p < pageCount; p++) {
+                List<Word> words = extractTextWords(doc, p);
+                if (countLetterWords(words) >= 5) {
+                    hadText = true;
+                    pages.add(new Page(p, words, false));
+                    continue;
+                }
+                // Page sans texte exploitable : OCR embarqué.
+                List<Word> ocrWords = Collections.emptyList();
+                if (renderer != null && ocr != null) {
+                    PageImage img = renderer.render(p);
+                    if (img != null) {
+                        ocrWords = ocr.recognize(img);
+                        usedOcr = true;
+                        // TEMP-DEBUG-OCR
+                        StringBuilder dbg = new StringBuilder();
+                        for (Word w : ocrWords) dbg.append(String.format(Locale.ROOT, "%d|%.3f|%.3f|%.3f|%.3f|%s%n", p, w.x0, w.x1, w.y0, w.y1, w.text));
+                        for (String chunk : dbg.toString().split("\n")) android.util.Log.d("OCRDBG", chunk);
                     }
                 }
+                pages.add(new Page(p, ocrWords, true));
             }
         }
 
-        String normalized = structuredBuilder.toString().trim();
-        boolean hasText = !normalized.replaceAll("=== PAGE \\d+ ===", "").trim().isEmpty();
+        if (usedOcr) {
+            warnings.add("PDF sans texte sélectionnable : fiche lue par reconnaissance optique (OCR). Vérifiez toutes les valeurs importées.");
+        } else if (!hadText) {
+            warnings.add("PDF sans texte sélectionnable et OCR indisponible : aucune donnée n'a pu être lue.");
+        }
 
-        JSONObject jsonPayload = parseTextToJson(normalized, displayName);
-        CharacterSheet sheet = buildSheetFromJson(jsonPayload, displayName);
-        return new ImportResult(sheet, jsonPayload, normalized, pages, hasText);
+        JSONObject json = new SheetParser(pages, renderer, ocr, warnings).parse();
+        CharacterSheet sheet = buildSheetFromJson(json, displayName);
+        if (json.optString("name", "").trim().isEmpty()) {
+            warnings.add("Nom du personnage illisible : nom repris du fichier (« " + sheet.name + " »).");
+        }
+        try {
+            json.put("importWarnings", new JSONArray(warnings));
+        } catch (JSONException ignored) {}
+        // TEMP-DEBUG-JSON
+        String dbgJson = sheet.toJson().toString();
+        for (int i = 0; i < dbgJson.length(); i += 3000) android.util.Log.d("JSONDBG", dbgJson.substring(i, Math.min(dbgJson.length(), i + 3000)));
+        return new ImportResult(sheet, json, dumpText(pages), pageCount, hadText, usedOcr, warnings);
     }
 
     public static CharacterSheet buildSheetFromJson(JSONObject json, String fallbackName) {
@@ -235,61 +328,41 @@ public final class PdfCharacterImporter {
     public static JSONObject createBlankTemplateJson(String fallbackName) throws JSONException {
         String cleanFallback = cleanFileTitle(fallbackName);
         String defaultName = !cleanFallback.isEmpty() ? cleanFallback : "Nouveau Personnage";
-
-        JSONObject abilities = new JSONObject();
-        abilities.put("str", 10);
-        abilities.put("dex", 10);
-        abilities.put("con", 10);
-        abilities.put("int", 10);
-        abilities.put("wis", 10);
-        abilities.put("cha", 10);
-
-        JSONObject saveProfs = new JSONObject();
-        saveProfs.put("str", false);
-        saveProfs.put("wis", false);
-        saveProfs.put("con", false);
-        saveProfs.put("dex", false);
-        saveProfs.put("cha", false);
-        saveProfs.put("int", false);
-
-        JSONObject skillProfs = new JSONObject();
-        skillProfs.put("nature", 0);
-        skillProfs.put("survival", 0);
-        skillProfs.put("medicine", 0);
-        skillProfs.put("history", 0);
-        skillProfs.put("acrobatics", 0);
-        skillProfs.put("perception", 0);
-        skillProfs.put("religion", 0);
-        skillProfs.put("persuasion", 0);
-        skillProfs.put("insight", 0);
-        skillProfs.put("performance", 0);
-        skillProfs.put("deception", 0);
-        skillProfs.put("sleightOfHand", 0);
-        skillProfs.put("stealth", 0);
-        skillProfs.put("arcana", 0);
-        skillProfs.put("investigation", 0);
-        skillProfs.put("athletics", 0);
-        skillProfs.put("intimidation", 0);
-        skillProfs.put("animalHandling", 0);
-
-        JSONObject coins = new JSONObject();
-        coins.put("cp", 0);
-        coins.put("sp", 0);
-        coins.put("ep", 0);
-        coins.put("gp", 0);
-        coins.put("pp", 0);
-
-        JSONArray deathSuccess = new JSONArray(Arrays.asList(false, false, false));
-        JSONArray deathFail = new JSONArray(Arrays.asList(false, false, false));
-        JSONArray spellSlotsUsed = new JSONArray(Arrays.asList(0, 0, 0, 0, 0, 0, 0, 0, 0));
-        JSONArray spellSlotsMax = new JSONArray(Arrays.asList(0, 0, 0, 0, 0, 0, 0, 0, 0));
-
-        JSONObject root = new JSONObject();
+        JSONObject root = createEmptyImportJson();
         root.put("id", "char_" + System.currentTimeMillis());
         root.put("name", defaultName);
         root.put("clazz", "Classe");
-        root.put("subclass", "");
         root.put("level", 1);
+        JSONObject abilities = root.getJSONObject("abilities");
+        for (String k : ABILITY_KEYS) abilities.put(k, 10);
+        root.put("ac", 10);
+        root.put("speed", "9 m");
+        root.put("hpMax", 10);
+        root.put("hpCurrent", 10);
+        root.put("hitDiceTotal", "1d8");
+        root.put("hitDiceCurrent", "1");
+        return root;
+    }
+
+    /** Squelette JSON d'un import : tout à 0 / vide, rien n'est présumé. */
+    private static JSONObject createEmptyImportJson() throws JSONException {
+        JSONObject abilities = new JSONObject();
+        JSONObject saveProfs = new JSONObject();
+        for (String k : ABILITY_KEYS) {
+            abilities.put(k, 0);
+            saveProfs.put(k, false);
+        }
+        JSONObject skillProfs = new JSONObject();
+        for (String[] sk : CharacterSheet.SKILLS_META) skillProfs.put(sk[0], 0);
+        JSONObject coins = new JSONObject();
+        for (String[] c : COIN_DEFS) coins.put(c[0], 0);
+
+        JSONObject root = new JSONObject();
+        root.put("id", "char_" + System.currentTimeMillis());
+        root.put("name", "");
+        root.put("clazz", "");
+        root.put("subclass", "");
+        root.put("level", 0);
         root.put("classLevels", new JSONArray());
         root.put("background", "");
         root.put("playerName", "");
@@ -301,15 +374,15 @@ public final class PdfCharacterImporter {
         root.put("saveProfs", saveProfs);
         root.put("skillProfs", skillProfs);
         root.put("proficiencies", "");
-        root.put("ac", 10);
-        root.put("speed", "9 m");
-        root.put("hpMax", 10);
-        root.put("hpCurrent", 10);
+        root.put("ac", 0);
+        root.put("speed", "");
+        root.put("hpMax", 0);
+        root.put("hpCurrent", 0);
         root.put("hpTemp", 0);
-        root.put("hitDiceTotal", "1d8");
-        root.put("hitDiceCurrent", "1");
-        root.put("deathSuccess", deathSuccess);
-        root.put("deathFail", deathFail);
+        root.put("hitDiceTotal", "");
+        root.put("hitDiceCurrent", "");
+        root.put("deathSuccess", new JSONArray(Arrays.asList(false, false, false)));
+        root.put("deathFail", new JSONArray(Arrays.asList(false, false, false)));
         root.put("attacks", new JSONArray());
         root.put("coins", coins);
         root.put("equipment", new JSONArray());
@@ -322,473 +395,1124 @@ public final class PdfCharacterImporter {
         root.put("backstory", "");
         root.put("spellcastingClass", "");
         root.put("spellAbility", "none");
-        root.put("spellSlotsUsed", spellSlotsUsed);
-        root.put("spellSlotsMax", spellSlotsMax);
+        root.put("spellSlotsUsed", new JSONArray(Arrays.asList(0, 0, 0, 0, 0, 0, 0, 0, 0)));
+        root.put("spellSlotsMax", new JSONArray(Arrays.asList(0, 0, 0, 0, 0, 0, 0, 0, 0)));
         root.put("spells", new JSONArray());
         return root;
     }
 
-    public static JSONObject parseTextToJson(String rawText, String fallbackName) {
-        try {
-            JSONObject root = createBlankTemplateJson(fallbackName);
-            if (rawText == null || rawText.trim().isEmpty()) {
+    // ------------------------------------------------------------------------------------------
+    // Analyse de la fiche Roll20
+    // ------------------------------------------------------------------------------------------
+
+    private static final class SheetParser {
+        private final List<Page> pages;
+        private final PageRenderer renderer;
+        private final OcrEngine ocr;
+        private final List<String> warnings;
+        private Page main;
+
+        SheetParser(List<Page> pages, PageRenderer renderer, OcrEngine ocr, List<String> warnings) {
+            this.pages = pages;
+            this.renderer = renderer;
+            this.ocr = ocr;
+            this.warnings = warnings;
+        }
+
+        /** Relecture OCR agrandie d'une zone de la page principale (petits chiffres manqués). */
+        private List<Word> zoomOcr(Box region) {
+            if (!main.fromOcr || ocr == null || renderer == null) return Collections.emptyList();
+            try {
+                PageImage img = renderer.render(main.index);
+                return img != null ? ocr.recognizeRegion(img, region) : Collections.<Word>emptyList();
+            } catch (IOException | RuntimeException e) {
+                return Collections.emptyList();
+            }
+        }
+
+        JSONObject parse() {
+            try {
+                JSONObject root = createEmptyImportJson();
+                for (Page p : pages) {
+                    if (findLabel(p, "NOM DU PERSONNAGE", 0f, 1f, 0f, 1f) != null) {
+                        main = p;
+                        break;
+                    }
+                }
+                if (main == null) {
+                    if (hasAnyWord()) {
+                        warnings.add("Mise en page non reconnue (fiche Roll20 « D&D 5E » attendue) : seul le texte brut est importé dans l'historique.");
+                        root.put("backstory", truncate(dumpText(pages), 6000));
+                    }
+                    return root;
+                }
+
+                Header header = readHeader();
+                if (isBlankRoll20Sheet(header)) {
+                    warnings.add("Fiche Roll20 vierge (« New Adventurer ») : aucune donnée de personnage, toutes les valeurs sont à 0.");
+                    return root;
+                }
+
+                applyHeader(root, header);
+                readAbilities(root);
+                readProficiencyDots(root);
+                readCombatBlock(root);
+                readOtherProficiencies(root);
+                readPersonality(root);
+                root.put("attacks", readAttacks());
+                readCoinsAndEquipment(root);
+
+                List<String> featureNames = readFeatureNames();
+                List<String> stream = descriptionStream();
+                root.put("features", buildFeatures(featureNames, stream));
+                readSpells(root, stream);
                 return root;
+            } catch (JSONException e) {
+                warnings.add("Erreur interne pendant l'analyse : " + e.getMessage());
+                return new JSONObject();
+            }
+        }
+
+        private boolean hasAnyWord() {
+            for (Page p : pages) if (!p.words.isEmpty()) return true;
+            return false;
+        }
+
+        // ---- En-tête (nom, classe et niveau, historique, joueur, race, alignement, XP) ----
+
+        private final class Header {
+            String name = "", classAndLevel = "", background = "", player = "", race = "", alignment = "", xp = "";
+        }
+
+        private Header readHeader() {
+            Header h = new Header();
+            Box nameLbl = findLabel(main, "NOM DU PERSONNAGE", 0f, 0.5f, 0f, 0.3f);
+            if (nameLbl != null) {
+                h.name = joinWords(wordsIn(main, 0f, 0.42f, nameLbl.y0 - 0.06f, nameLbl.y0 - 0.001f));
+            }
+            Box cls = findLabel(main, "CLASSE ET NIVEAU", 0.35f, 1f, 0f, 0.2f);
+            Box hist = findLabel(main, "HISTORIQUE", 0.35f, 1f, 0f, 0.2f);
+            Box player = findLabel(main, "NOM DU JOUEUR", 0.35f, 1f, 0f, 0.2f);
+            Box race = findLabel(main, "RACE", 0.35f, 1f, 0f, 0.2f);
+            Box align = findLabel(main, "ALIGNEMENT", 0.35f, 1f, 0f, 0.2f);
+            Box xp = findLabel(main, "POINTS D'EXPERIENCE", 0.35f, 1f, 0f, 0.2f);
+            float row2Top = cls != null ? cls.y1 + 0.001f : 0f;
+            h.classAndLevel = headerCell(cls, hist, "CLASSE ET NIVEAU", 0f);
+            h.background = headerCell(hist, player, "HISTORIQUE", 0f);
+            h.player = headerCell(player, null, "NOM DU JOUEUR", 0f);
+            h.race = headerCell(race, align, "RACE", row2Top);
+            h.alignment = headerCell(align, xp, "ALIGNEMENT", row2Top);
+            h.xp = headerCell(xp, null, "POINTS D'EXPÉRIENCE", row2Top);
+            return h;
+        }
+
+        /** Valeur écrite juste au-dessus d'un libellé d'en-tête, limitée à sa colonne. */
+        private String headerCell(Box label, Box nextLabel, String labelName, float yMin) {
+            if (label == null) {
+                warnings.add("Libellé « " + labelName + " » introuvable : valeur non lue.");
+                return "";
+            }
+            float xEnd = nextLabel != null ? nextLabel.x0 - 0.004f : 1f;
+            return joinWords(wordsIn(main, label.x0 - 0.01f, xEnd, Math.max(yMin, label.y0 - 0.035f), label.y0 - 0.001f));
+        }
+
+        private boolean isBlankRoll20Sheet(Header h) {
+            return norm(h.name).equals("NEW ADVENTURER");
+        }
+
+        private void applyHeader(JSONObject root, Header h) throws JSONException {
+            root.put("name", h.name);
+            root.put("background", warnIfTruncated("Historique", h.background));
+            root.put("playerName", warnIfTruncated("Nom du joueur", h.player));
+            root.put("race", warnIfTruncated("Race", h.race));
+            root.put("alignment", warnIfTruncated("Alignement", h.alignment));
+            if (!h.xp.isEmpty()) root.put("xp", h.xp);
+
+            JSONArray classLevels = new JSONArray();
+            String raw = h.classAndLevel.trim();
+            if (raw.isEmpty()) {
+                warnings.add("Classe et niveau absents de la fiche : à compléter.");
+            } else if (raw.endsWith(TRUNCATION)) {
+                root.put("subclass", raw);
+                warnings.add("Classe et niveau tronqués par Roll20 (« " + raw + " ») : classe et niveau à compléter.");
+            } else {
+                // Multiclasse éventuelle : « Classe A 3 / Classe B 2 »
+                for (String part : raw.split("/")) {
+                    Matcher m = Pattern.compile("^(.*?)\\s*(\\d{1,2})$").matcher(part.trim());
+                    if (!m.find() || m.group(1).trim().isEmpty()) {
+                        warnings.add("Classe et niveau illisibles (« " + part.trim() + " ») : à compléter.");
+                        continue;
+                    }
+                    String[] cs = splitClassAndSubclass(m.group(1).trim());
+                    int lvl = parseIntSafe(m.group(2), 0);
+                    if (lvl < 1 || lvl > 20) {
+                        warnings.add("Niveau « " + m.group(2) + " » hors limites pour " + cs[0] + " : à vérifier.");
+                    }
+                    JSONObject cl = new JSONObject();
+                    cl.put("className", cs[0]);
+                    cl.put("subclassName", cs[1]);
+                    cl.put("level", lvl);
+                    classLevels.put(cl);
+                }
+                if (classLevels.length() > 0) {
+                    JSONObject first = classLevels.getJSONObject(0);
+                    int total = 0;
+                    for (int i = 0; i < classLevels.length(); i++) total += classLevels.getJSONObject(i).optInt("level", 0);
+                    root.put("clazz", first.getString("className"));
+                    root.put("subclass", first.getString("subclassName"));
+                    root.put("level", total);
+                    Dnd5eCompendium.ClassDefinition def = Dnd5eCompendium.getClassDef(first.getString("className"));
+                    if (def != null && !"none".equals(def.spellAbility)) {
+                        root.put("spellcastingClass", first.getString("className"));
+                    }
+                }
+            }
+            root.put("classLevels", classLevels);
+        }
+
+        /** « Thanatomancer Artificer » -> {Artificier, Thanatomancer} ; classe non officielle gardée telle quelle. */
+        private String[] splitClassAndSubclass(String text) {
+            String[] tokens = text.split("\\s+");
+            for (int i = tokens.length - 1; i >= 0; i--) {
+                String official = OFFICIAL_CLASSES.get(norm(tokens[i]));
+                if (official != null) {
+                    List<String> rest = new ArrayList<>(Arrays.asList(tokens));
+                    rest.remove(i);
+                    return new String[]{official, String.join(" ", rest).trim()};
+                }
+            }
+            return new String[]{text, ""};
+        }
+
+        // ---- Caractéristiques ----
+
+        private void readAbilities(JSONObject root) throws JSONException {
+            JSONObject abilities = root.getJSONObject("abilities");
+            Box[] labels = new Box[6];
+            for (int i = 0; i < 6; i++) {
+                labels[i] = findLabel(main, ABILITY_LABELS[i], 0f, 0.17f, 0.1f, 1f);
+            }
+            Box passive = findLabel(main, "SAGESSE PASSIVE", 0f, 0.4f, 0.3f, 1f);
+            for (int i = 0; i < 6; i++) {
+                String labelName = ABILITY_LABELS[i];
+                if (labels[i] == null) {
+                    warnings.add("Caractéristique " + labelName + " introuvable : valeur à 0.");
+                    continue;
+                }
+                float yEnd = i < 5 && labels[i + 1] != null ? labels[i + 1].y0
+                        : passive != null ? passive.y0 : labels[i].y1 + 0.1f;
+                List<Integer> nums = intsTopDown(wordsIn(main, 0.015f, 0.155f, labels[i].y1, yEnd));
+                if (nums.size() < 2) {
+                    nums = intsTopDown(zoomOcr(new Box(0.015f, 0.155f, labels[i].y1, yEnd)));
+                }
+                // Gabarit : modificateur (grand chiffre) puis score (cercle) en dessous.
+                if (nums.size() >= 2) {
+                    int score = nums.get(nums.size() - 1);
+                    if (score >= 1 && score <= 30) {
+                        abilities.put(ABILITY_KEYS[i], score);
+                        continue;
+                    }
+                }
+                warnings.add("Score de " + labelName + " illisible : valeur à 0.");
+            }
+        }
+
+        private List<Integer> intsTopDown(List<Word> words) {
+            List<Integer> nums = new ArrayList<>();
+            for (Word w : sortByY(words)) {
+                float cx = (w.x0 + w.x1) / 2f;
+                if (cx < 0.015f || cx >= 0.155f) continue;
+                Integer v = parseIntToken(w.text);
+                if (v != null) nums.add(v);
+            }
+            return nums;
+        }
+
+        // ---- Pastilles de maîtrise (jets de sauvegarde, compétences) ----
+
+        private void readProficiencyDots(JSONObject root) throws JSONException {
+            Box savesLbl = findLabel(main, "JETS DE SAUVEGARDE", 0.1f, 0.5f, 0.2f, 1f);
+            Box skillsLbl = findLabel(main, "COMPETENCES", 0.1f, 0.5f, 0.3f, 1f);
+            if (savesLbl == null || skillsLbl == null) {
+                warnings.add("Zones « Jets de sauvegarde » / « Compétences » introuvables : maîtrises non lues.");
+                return;
+            }
+            PageImage img = null;
+            if (renderer != null) {
+                try {
+                    img = renderer.render(main.index);
+                } catch (IOException | RuntimeException ignored) {
+                    img = null;
+                }
+            }
+            if (img == null) {
+                warnings.add("Rendu de la page impossible : maîtrises (jets de sauvegarde et compétences) non lues.");
+                return;
             }
 
-            List<PageZones> pages = splitIntoPageZones(rawText);
-            List<String> allLines = new ArrayList<>();
-            for (PageZones pz : pages) {
-                allLines.addAll(pz.allLines);
+            JSONObject saveProfs = root.getJSONObject("saveProfs");
+            List<String> unreadable = new ArrayList<>();
+            for (int i = 0; i < 6; i++) {
+                Word w = findRowName(SAVE_NAMES[i], 0.1f, savesLbl.y0);
+                Boolean filled = w != null ? readDot(img, w) : null;
+                if (filled == null) unreadable.add("JdS " + SAVE_NAMES[i]);
+                else saveProfs.put(ABILITY_KEYS[i], filled);
             }
+            JSONObject skillProfs = root.getJSONObject("skillProfs");
+            for (String[] sk : CharacterSheet.SKILLS_META) {
+                Word w = findRowName(sk[1], savesLbl.y1, skillsLbl.y0);
+                Boolean filled = w != null ? readDot(img, w) : null;
+                if (filled == null) unreadable.add(sk[1]);
+                else skillProfs.put(sk[0], filled ? 1 : 0);
+            }
+            if (!unreadable.isEmpty()) {
+                warnings.add("Maîtrise illisible (considérée absente) : " + String.join(", ", unreadable) + ".");
+            }
+        }
 
-            boolean isBlankRoll20Sheet = rawText.contains("New Adventurer")
-                    && !containsAnyKnownClass(rawText)
-                    && !containsAnyKnownRace(rawText);
+        /** Mot portant le nom d'une ligne de jet/compétence (« Tromperie(Cha) » accepté). */
+        private Word findRowName(String name, float yMin, float yMax) {
+            String target = norm(name);
+            for (Word w : wordsIn(main, 0.17f, 0.34f, yMin, yMax)) {
+                String t = norm(w.text);
+                int paren = t.indexOf('(');
+                if (paren > 0) t = t.substring(0, paren);
+                if (t.equals(target)) return w;
+            }
+            return null;
+        }
 
-            for (PageZones pz : pages) {
-                String nameLine = findLineBeforeLabelContaining(pz.allLines, "NOM DU PERSONNAGE");
-                if (nameLine != null && !isLabelLine(nameLine)) {
-                    root.put("name", "New Adventurer".equalsIgnoreCase(nameLine)
-                            ? "Nouveau Personnage"
-                            : nameLine);
+        /** Pastille à gauche du bonus : pleine = maîtrise. null si illisible. */
+        private Boolean readDot(PageImage img, Word name) {
+            // Pastille centrée ~0,040 page à gauche du nom ; fenêtre étroite pour exclure le cadre et le bonus.
+            float right = name.x0 - 0.028f;
+            float yc = name.yc();
+            for (Word w : wordsIn(main, name.x0 - 0.05f, name.x0, yc - 0.012f, yc + 0.012f)) {
+                // Bonus imprimé juste avant le nom (pas la pastille, que l'OCR lit parfois « O0 »).
+                if (w != name && parseIntToken(w.text) != null && w.x1 <= name.x0 + 0.001f && w.x0 >= name.x0 - 0.030f) {
+                    right = Math.min(right, w.x0 - 0.003f);
+                    yc = w.yc();
                 }
-
-                if (!isBlankRoll20Sheet) {
-                    String metaLine = findLineBeforeLabelContaining(pz.allLines, "POINTS D'EXPÉRIENCE");
-                    if (metaLine != null) {
-                        for (String r : KNOWN_RACES) {
-                            if (containsWord(metaLine, r)) {
-                                root.put("race", "Éthérien Jumineux".equalsIgnoreCase(r) ? "Éthérien Lumineux" : r);
-                                break;
-                            }
-                        }
-                        for (String a : KNOWN_ALIGNMENTS) {
-                            if (containsWord(metaLine, a)) {
-                                root.put("alignment", a);
-                                break;
-                            }
-                        }
-                        Matcher xpInMeta = Pattern.compile("\\b(\\d{1,7})\\b").matcher(metaLine);
-                        String lastNum = null;
-                        while (xpInMeta.find()) {
-                            lastNum = xpInMeta.group(1);
-                        }
-                        if (lastNum != null) {
-                            root.put("xp", lastNum);
-                        }
-                    }
-
-                    String classHistLine = findLineBeforeLabelContaining(pz.allLines, "HISTORIQUE");
-                    if (classHistLine != null && !isLabelLine(classHistLine)) {
-                        Matcher histParen = Pattern.compile("([A-Za-zÀ-ÖØ-öø-ÿ'’\\-]+\\s*\\([^)]+\\))").matcher(classHistLine);
-                        if (histParen.find()) {
-                            root.put("background", histParen.group(1).trim());
-                        }
-                    }
-
-                    Matcher hpMaxMatcher = Pattern.compile("Points de vie max\\s+(\\d{1,3})", Pattern.CASE_INSENSITIVE)
-                            .matcher(joinLines(pz.allLines));
-                    if (hpMaxMatcher.find()) {
-                        int hpMax = clamp(parseIntSafe(hpMaxMatcher.group(1), root.optInt("hpMax", 10)), 1, 999);
-                        root.put("hpMax", hpMax);
-                        root.put("hpCurrent", hpMax);
-                    }
-
-                    String hpCurLine = findLineBeforeLabelContaining(pz.allLines, "POINTS DE VIE ACTUELS");
-                    if (hpCurLine != null) {
-                        Matcher m = Pattern.compile("\\b(\\d{1,3})\\b").matcher(hpCurLine);
-                        if (m.find()) {
-                            int hpMax = root.optInt("hpMax", 10);
-                            root.put("hpCurrent", clamp(parseIntSafe(m.group(1), hpMax), 0, hpMax));
-                        }
-                    }
-
-                    List<String> abilitySource = pz.leftCol.size() >= 6 ? pz.leftCol : pz.allLines;
-                    JSONObject abilities = root.getJSONObject("abilities");
-                    String[][] abilityDefs = {
-                            {"str", "FORCE"},
-                            {"dex", "DEXTÉRITÉ"},
-                            {"con", "CONSTITUTION"},
-                            {"int", "INTELLIGENCE"},
-                            {"wis", "SAGESSE"},
-                            {"cha", "CHARISME"}
-                    };
-                    for (String[] def : abilityDefs) {
-                        Pattern p = Pattern.compile("^" + def[1] + "\\b(?:\\s+(-?\\d{1,2}))?", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
-                        for (String line : abilitySource) {
-                            if (SAVE_OR_SKILL_PREFIX.matcher(line).find()) {
-                                continue;
-                            }
-                            Matcher m = p.matcher(line);
-                            if (m.find() && m.group(1) != null) {
-                                int val = parseIntSafe(m.group(1), -1);
-                                if (val >= 3 && val <= 25) {
-                                    abilities.put(def[0], val);
-                                }
-                                break;
-                            }
-                        }
+            }
+            int px0 = Math.round((name.x0 - 0.052f) * img.width());
+            int px1 = Math.round(right * img.width());
+            int py0 = Math.round((yc - 0.009f) * img.height());
+            int py1 = Math.round((yc + 0.009f) * img.height());
+            int minX = Integer.MAX_VALUE, maxX = -1, minY = Integer.MAX_VALUE, maxY = -1;
+            for (int y = Math.max(0, py0); y <= Math.min(img.height() - 1, py1); y++) {
+                for (int x = Math.max(0, px0); x <= Math.min(img.width() - 1, px1); x++) {
+                    if (img.luminance(x, y) < 140) {
+                        minX = Math.min(minX, x);
+                        maxX = Math.max(maxX, x);
+                        minY = Math.min(minY, y);
+                        maxY = Math.max(maxY, y);
                     }
                 }
             }
+            int minSize = Math.max(3, Math.round(0.004f * img.width()));
+            if (maxX < 0 || maxX - minX + 1 < minSize || maxY - minY + 1 < minSize) return null;
+            int cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+            int rx = Math.max(1, (maxX - minX) * 15 / 100), ry = Math.max(1, (maxY - minY) * 15 / 100);
+            int dark = 0, total = 0;
+            for (int y = cy - ry; y <= cy + ry; y++) {
+                for (int x = cx - rx; x <= cx + rx; x++) {
+                    total++;
+                    if (img.luminance(x, y) < 140) dark++;
+                }
+            }
+            float ratio = total > 0 ? dark / (float) total : 0f;
+            if (ratio >= 0.6f) return true;
+            if (ratio <= 0.25f) return false;
+            return null;
+        }
 
-            if (!isBlankRoll20Sheet) {
-                if (root.optString("race", "").isEmpty()) {
-                    for (String r : KNOWN_RACES) {
-                        if (containsWord(rawText, r)) {
-                            root.put("race", "Éthérien Jumineux".equalsIgnoreCase(r) ? "Éthérien Lumineux" : r);
-                            break;
-                        }
+        // ---- CA, vitesse, points de vie, dés de vie ----
+
+        private void readCombatBlock(JSONObject root) throws JSONException {
+            Box insp = findLabel(main, "INSPIRATION", 0.2f, 0.6f, 0.05f, 0.4f);
+            Box hpMaxLbl = findLabel(main, "POINTS DE VIE MAX", 0.3f, 0.7f, 0.1f, 0.5f);
+            Box hpCurLbl = findLabel(main, "POINTS DE VIE ACTUELS", 0.3f, 0.7f, 0.1f, 0.6f);
+            Box hpTmpLbl = findLabel(main, "POINTS DE VIE TEMPORAIRES", 0.3f, 0.7f, 0.1f, 0.6f);
+            Box atkHdr = findLabel(main, "DEGATS", 0.3f, 0.7f, 0.2f, 0.9f);
+
+            if (insp != null && hpMaxLbl != null) {
+                float y0 = insp.y1 - 0.01f, y1 = hpMaxLbl.y0 - 0.002f;
+                Integer ac = firstInt(wordsIn(main, 0.35f, 0.45f, y0, y1));
+                if (ac != null) root.put("ac", ac);
+                else warnings.add("Classe d'armure illisible : valeur à 0.");
+                String speed = readSpeed(wordsIn(main, 0.54f, 0.66f, y0, y1));
+                if (!speed.isEmpty()) root.put("speed", speed);
+                else warnings.add("Vitesse illisible : à compléter.");
+            } else {
+                warnings.add("Zone CA / initiative / vitesse introuvable : valeurs non lues.");
+            }
+
+            if (hpMaxLbl != null) {
+                Integer hpMax = firstInt(wordsIn(main, hpMaxLbl.x1, 0.66f, hpMaxLbl.y0 - 0.006f, hpMaxLbl.y1 + 0.006f));
+                if (hpMax != null) root.put("hpMax", hpMax);
+                else warnings.add("Points de vie max illisibles : valeur à 0.");
+                if (hpCurLbl != null) {
+                    Integer cur = firstInt(wordsIn(main, 0.35f, 0.66f, hpMaxLbl.y1 + 0.002f, hpCurLbl.y0 - 0.001f));
+                    if (cur != null) {
+                        root.put("hpCurrent", cur);
+                    } else {
+                        root.put("hpCurrent", root.optInt("hpMax", 0));
+                        warnings.add("Points de vie actuels non renseignés sur la fiche : initialisés aux PV max.");
                     }
                 }
-                if (root.optString("alignment", "").isEmpty()) {
-                    for (String a : KNOWN_ALIGNMENTS) {
-                        if (containsWord(rawText, a)) {
-                            root.put("alignment", a);
-                            break;
-                        }
-                    }
+                if (hpCurLbl != null && hpTmpLbl != null) {
+                    Integer tmp = firstInt(wordsIn(main, 0.35f, 0.66f, hpCurLbl.y1 + 0.002f, hpTmpLbl.y0 - 0.001f));
+                    root.put("hpTemp", tmp != null ? tmp : 0);
                 }
+            } else {
+                warnings.add("Libellé « Points de vie max » introuvable : points de vie non lus.");
+            }
 
-                String clazz = "";
-                int level = 1;
-                for (String line : allLines) {
-                    for (String cls : KNOWN_CLASSES) {
-                        Pattern p = Pattern.compile(
-                                "\\b" + Pattern.quote(cls) + "\\b\\s*(?:niv(?:eau)?\\.?\\s*)?(\\d{1,2})",
-                                Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
-                        );
-                        Matcher m = p.matcher(line);
-                        if (m.find()) {
-                            clazz = cls;
-                            level = clamp(parseIntSafe(m.group(1), 1), 1, 20);
-                            break;
-                        }
-                    }
-                    if (!clazz.isEmpty()) break;
-                }
-                if (clazz.isEmpty()) {
-                    for (String cls : KNOWN_CLASSES) {
-                        if (containsWord(rawText, cls)) {
-                            clazz = cls;
-                            break;
-                        }
-                    }
-                }
-
-                String subclass = "";
-                Matcher subMatcher = Pattern.compile(
-                        "(Collège (?:du|de la|des) [^\\n…]+|Domaine (?:du|de la|des) [^\\n…]+|Voie (?:du|de la|des) [^\\n…]+|Serment (?:du|de la|des) [^\\n…]+|Cercle (?:du|de la|des) [^\\n…]+|Thanatomancer)",
-                        Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
-                ).matcher(rawText);
-                if (subMatcher.find()) {
-                    subclass = subMatcher.group(1).trim();
-                }
-
-                if (!clazz.isEmpty()) {
-                    if (level <= 1) {
-                        level = extractLevel(allLines, rawText);
-                    }
-                    root.put("clazz", clazz);
-                    root.put("subclass", subclass);
-                    root.put("level", level);
-
-                    JSONArray classLevels = new JSONArray();
-                    JSONObject clObj = new JSONObject();
-                    clObj.put("className", clazz);
-                    clObj.put("subclassName", subclass);
-                    clObj.put("level", level);
-                    classLevels.put(clObj);
-                    root.put("classLevels", classLevels);
-
-                    Dnd5eCompendium.ClassDefinition def = Dnd5eCompendium.getClassDef(clazz);
+            if (hpTmpLbl != null) {
+                float yEnd = atkHdr != null ? atkHdr.y0 - 0.002f : hpTmpLbl.y1 + 0.12f;
+                Integer dice = firstInt(wordsIn(main, 0.35f, 0.50f, hpTmpLbl.y1 + 0.002f, yEnd));
+                if (dice != null) {
+                    Dnd5eCompendium.ClassDefinition def = Dnd5eCompendium.getClassDef(root.optString("clazz", ""));
                     if (def != null) {
-                        root.put("hitDiceTotal", level + "d" + def.hitDieSides);
-                        root.put("hitDiceCurrent", String.valueOf(level));
-                        if (!"none".equals(def.spellAbility)) {
-                            root.put("spellAbility", def.spellAbility);
-                            root.put("spellcastingClass", clazz);
+                        root.put("hitDiceTotal", dice + "d" + def.hitDieSides);
+                    } else {
+                        root.put("hitDiceTotal", String.valueOf(dice));
+                        warnings.add("Dés de vie : la fiche indique seulement « Total " + dice + " », type de dé à compléter.");
+                    }
+                    root.put("hitDiceCurrent", String.valueOf(dice));
+                } else {
+                    warnings.add("Dés de vie illisibles : à compléter.");
+                }
+            }
+        }
+
+        private String readSpeed(List<Word> words) {
+            for (Line line : buildLines(words)) {
+                List<Word> sorted = line.words;
+                for (int i = 0; i < sorted.size(); i++) {
+                    String t = sorted.get(i).text.trim();
+                    if (t.matches("^\\d+([.,]\\d+)?$")) {
+                        if (i + 1 < sorted.size() && sorted.get(i + 1).text.trim().matches("(?i)^(m|ft|pi|pieds|mètres|cases)\\.?$")) {
+                            return t + " " + sorted.get(i + 1).text.trim();
                         }
+                        return t;
                     }
+                    if (t.matches("(?i)^\\d+([.,]\\d+)?(m|ft)$")) return t;
                 }
+            }
+            return "";
+        }
 
-                Matcher speedMatcher = Pattern.compile("\\b(\\d{1,2}\\s*m)\\b", Pattern.CASE_INSENSITIVE).matcher(rawText);
-                if (speedMatcher.find()) {
-                    root.put("speed", speedMatcher.group(1).trim());
+        // ---- Autres maîtrises et langues ----
+
+        private void readOtherProficiencies(JSONObject root) throws JSONException {
+            Box passive = findLabel(main, "SAGESSE PASSIVE", 0f, 0.4f, 0.3f, 1f);
+            Box other = findLabel(main, "AUTRES MAITRISES ET LANGUES", 0f, 0.4f, 0.3f, 1f);
+            if (passive == null || other == null) return;
+            StringBuilder sb = new StringBuilder();
+            for (Line l : buildLines(wordsIn(main, 0f, 0.34f, passive.y1 + 0.002f, other.y0 - 0.001f))) {
+                String t = l.text();
+                if (t.isEmpty()) continue;
+                if (sb.length() > 0) sb.append(t.matches("^[A-ZÀ-Ý' ]{3,}\\s*:.*") ? "\n" : " ");
+                sb.append(t);
+            }
+            root.put("proficiencies", warnIfTruncated("Autres maîtrises et langues", sb.toString()));
+        }
+
+        // ---- Traits, idéaux, liens, défauts ----
+
+        private void readPersonality(JSONObject root) throws JSONException {
+            Box xp = findLabel(main, "POINTS D'EXPERIENCE", 0.35f, 1f, 0f, 0.2f);
+            String[][] blocks = {
+                    {"traits", "TRAITS DE PERSONNALITE", "Traits de personnalité"},
+                    {"ideals", "IDEAUX", "Idéaux"},
+                    {"bonds", "LIENS", "Liens"},
+                    {"flaws", "DEFAUTS", "Défauts"}
+            };
+            float top = xp != null ? xp.y1 + 0.004f : 0.1f;
+            for (String[] b : blocks) {
+                Box lbl = findLabel(main, b[1], 0.66f, 1f, top, 1f);
+                if (lbl == null) {
+                    warnings.add("Zone « " + b[2] + " » introuvable : non lue.");
+                    continue;
                 }
+                String text = paragraphs(buildLines(wordsIn(main, 0.66f, 1f, top, lbl.y0 - 0.001f)));
+                root.put(b[0], warnIfTruncated(b[2], stripMarkdown(text)));
+                top = lbl.y1 + 0.002f;
+            }
+        }
 
-                JSONObject coins = root.getJSONObject("coins");
-                String[][] coinDefs = {
-                        {"cp", "CP"},
-                        {"sp", "SP"},
-                        {"ep", "EP"},
-                        {"gp", "GP"},
-                        {"pp", "PP"}
-                };
-                for (String[] cd : coinDefs) {
-                    Pattern p = Pattern.compile("\\b(\\d{1,6})\\s*" + cd[1] + "\\b", Pattern.CASE_INSENSITIVE);
-                    Matcher m = p.matcher(rawText);
-                    if (m.find()) {
-                        coins.put(cd[0], parseIntSafe(m.group(1), 0));
+        // ---- Attaques et incantations ----
+
+        private JSONArray readAttacks() throws JSONException {
+            JSONArray out = new JSONArray();
+            for (Page p : pages) {
+                for (Box dmg : findLabels(p, "DEGATS")) {
+                    Box att = findLabel(p, "ATT", dmg.x0 - 0.15f, dmg.x0, dmg.y0 - 0.006f, dmg.y1 + 0.006f);
+                    if (att == null) continue;
+                    Box hdr = findLabel(p, "NOM", att.x0 - 0.2f, att.x0, dmg.y0 - 0.006f, dmg.y1 + 0.006f);
+                    if (hdr == null) continue;
+                    Box end = null;
+                    for (Box b : findLabels(p, "ATTAQUES ET INCANTATIONS")) {
+                        if (b.y0 > hdr.y1 && (end == null || b.y0 < end.y0)) end = b;
                     }
-                }
-
-                JSONArray equipment = new JSONArray();
-                Set<String> seenEq = new LinkedHashSet<>();
-                for (String line : allLines) {
-                    Matcher eqM = Pattern.compile("^(\\d{1,3})\\s+([A-Za-zÀ-ÖØ-öø-ÿ'’\\-+() ]{2,45})$").matcher(line);
-                    if (eqM.find()) {
-                        int qty = parseIntSafe(eqM.group(1), 1);
-                        String itemName = eqM.group(2).trim();
-                        if (qty >= 1 && qty <= 500 && seenEq.add(itemName.toLowerCase(Locale.ROOT))) {
-                            JSONObject eqObj = new JSONObject();
-                            eqObj.put("name", itemName);
-                            eqObj.put("qty", qty);
-                            equipment.put(eqObj);
+                    float yEnd = end != null ? end.y0 - 0.001f : 1f;
+                    float xEnd = hdr.x0 + 0.29f;
+                    for (Line row : buildLines(wordsIn(p, hdr.x0 - 0.012f, xEnd, hdr.y1 + 0.002f, yEnd))) {
+                        String name = "", bonus = "", damage = "";
+                        for (Word w : row.words) {
+                            if (w.x0 < att.x0 - 0.006f) name = append(name, w.text);
+                            else if (w.x0 < dmg.x0 - 0.006f) bonus = append(bonus, w.text);
+                            else damage = append(damage, w.text);
                         }
-                    }
-                }
-                root.put("equipment", equipment);
-
-                Map<String, JSONObject> spellByKey = new LinkedHashMap<>();
-                for (int i = 1; i < allLines.size(); i++) {
-                    Matcher hdr = SPELL_HEADER_LINE.matcher(allLines.get(i).trim());
-                    if (hdr.find()) {
-                        String sName = allLines.get(i - 1).trim();
-                        if (!sName.isEmpty() && !isLabelLine(sName)) {
-                            String school = hdr.group(1).trim();
-                            String lvlStr = hdr.group(2).trim();
-                            int sLevel = "cantrip".equalsIgnoreCase(lvlStr) ? 0 : clamp(parseIntSafe(lvlStr, 1), 0, 9);
-                            JSONObject spObj = new JSONObject();
-                            spObj.put("level", sLevel);
-                            spObj.put("name", sName);
-                            spObj.put("school", school);
-                            spObj.put("notes", "Importé depuis PDF");
-                            spellByKey.put(sName.toLowerCase(Locale.ROOT), spObj);
+                        if (name.isEmpty() && bonus.isEmpty() && damage.isEmpty()) continue;
+                        if (name.isEmpty()) {
+                            warnings.add("Attaque sans nom ignorée (« " + row.text() + " »).");
+                            continue;
                         }
+                        warnIfTruncated("Attaque", name);
+                        warnIfTruncated("Dégâts de « " + name + " »", damage);
+                        JSONObject a = new JSONObject();
+                        a.put("name", name);
+                        a.put("bonus", bonus);
+                        a.put("damage", damage);
+                        out.put(a);
                     }
                 }
-                for (String spellName : KNOWN_SPELLS) {
-                    String k = spellName.toLowerCase(Locale.ROOT);
-                    if (containsWord(rawText, spellName) && !spellByKey.containsKey(k)) {
-                        boolean isCantrip = false;
-                        for (String cName : CANTRIP_NAMES) {
-                            if (cName.equalsIgnoreCase(spellName)) {
-                                isCantrip = true;
-                                break;
+            }
+            return out;
+        }
+
+        // ---- Richesses (CP/SP/EP/GP/PP) et équipement ----
+
+        private void readCoinsAndEquipment(JSONObject root) throws JSONException {
+            JSONObject coins = root.getJSONObject("coins");
+            JSONArray equipment = new JSONArray();
+            boolean coinsRead = false;
+            boolean headerFound = false;
+            List<String> ignored = new ArrayList<>();
+
+            for (Page p : pages) {
+                for (Box[] hdr : findCoinHeaders(p)) {
+                    headerFound = true;
+                    Box cp = hdr[0], pp = hdr[4];
+                    float bandX0 = cp.x0 - 0.045f, bandX1 = pp.x1 + 0.02f;
+
+                    // L'en-tête peut être répété sur les pages de débordement : seule la 1re occurrence
+                    // portant des valeurs fait foi.
+                    if (!coinsRead) {
+                        List<Word> vals = wordsIn(p, bandX0, bandX1, cp.y0 - 0.035f, cp.y0 - 0.001f);
+                        boolean any = false;
+                        for (Word w : vals) {
+                            Integer v = parseIntToken(w.text);
+                            if (v == null) continue;
+                            for (int i = 0; i < 5; i++) {
+                                float cellStart = i == 0 ? bandX0 : hdr[i - 1].x1;
+                                if (w.x0 >= cellStart - 0.002f && w.x0 < hdr[i].x1) {
+                                    coins.put(COIN_DEFS[i][0], v);
+                                    any = true;
+                                    break;
+                                }
                             }
                         }
-                        JSONObject spObj = new JSONObject();
-                        spObj.put("level", isCantrip ? 0 : 1);
-                        spObj.put("name", spellName);
-                        spObj.put("school", "");
-                        spObj.put("notes", "Importé depuis PDF");
-                        spellByKey.put(k, spObj);
+                        coinsRead = any;
                     }
-                }
-                JSONArray spells = new JSONArray();
-                for (JSONObject spObj : spellByKey.values()) {
-                    spells.put(spObj);
-                }
-                root.put("spells", spells);
 
-                JSONArray features = new JSONArray();
-                Set<String> seenFeats = new LinkedHashSet<>();
-                for (String feat : KNOWN_FEATURES) {
-                    if (rawText.toLowerCase(Locale.ROOT).contains(feat.toLowerCase(Locale.ROOT))
-                            && seenFeats.add(feat.toLowerCase(Locale.ROOT))) {
-                        JSONObject fObj = new JSONObject();
-                        fObj.put("name", feat);
-                        fObj.put("source", "PDF");
-                        fObj.put("desc", "Importé depuis fiche PDF");
-                        features.put(fObj);
+                    Box end = null;
+                    for (Box b : findLabels(p, "EQUIPEMENT")) {
+                        if (b.y0 > cp.y1 && b.x0 > bandX0 - 0.05f && b.x0 < bandX1 && (end == null || b.y0 < end.y0)) end = b;
+                    }
+                    float yEnd = end != null ? end.y0 - 0.001f : 1f;
+                    JSONObject previous = null;
+                    for (Line row : buildLines(wordsIn(p, bandX0, bandX1, cp.y1 + 0.002f, yEnd))) {
+                        String t = row.text();
+                        Matcher m = Pattern.compile("^(\\d{1,5})\\s+(.+)$").matcher(t);
+                        if (!m.find()) {
+                            // Nom d'objet long renvoyé à la ligne : suite de l'objet précédent.
+                            if (previous != null && !t.isEmpty() && row.x0 > bandX0 + 0.015f) {
+                                previous.put("name", previous.getString("name") + " " + t);
+                            } else if (!t.isEmpty()) {
+                                ignored.add(t);
+                            }
+                            continue;
+                        }
+                        String itemName = m.group(2).trim();
+                        if (!itemName.matches(".*\\p{L}.*")) {
+                            ignored.add(t);
+                            continue;
+                        }
+                        warnIfTruncated("Équipement", itemName);
+                        JSONObject eq = new JSONObject();
+                        eq.put("name", itemName);
+                        eq.put("qty", parseIntSafe(m.group(1), 0));
+                        equipment.put(eq);
+                        previous = eq;
                     }
                 }
-                root.put("features", features);
+            }
+            if (!headerFound) {
+                warnings.add("Tableau des richesses (CP SP EP GP PP) introuvable : pièces et équipement non lus.");
+            }
+            if (!ignored.isEmpty()) {
+                warnings.add("Lignes d'équipement ignorées (sans nom d'objet lisible) : « " + String.join(" », « ", ignored) + " ».");
+            }
+            root.put("equipment", equipment);
+        }
+
+        /** En-têtes « CP SP EP GP PP » d'une page (boîtes des 5 libellés, dans l'ordre). */
+        private List<Box[]> findCoinHeaders(Page p) {
+            List<Box[]> out = new ArrayList<>();
+            // 5 mots de 2 lettres régulièrement espacés sur une ligne ; l'OCR peut en déformer
+            // jusqu'à 2 (« CE » pour CP, « FP » pour EP), le texte PDF doit être exact.
+            int minExact = p.fromOcr ? 3 : 5;
+            for (Line line : buildLines(p.words)) {
+                List<Word> two = new ArrayList<>();
+                for (Word w : line.words) if (w.text.trim().matches("^\\p{L}{2}$")) two.add(w);
+                for (int i = 0; i + 5 <= two.size(); i++) {
+                    int exact = 0;
+                    boolean spaced = true;
+                    for (int k = 0; k < 5; k++) {
+                        if (norm(two.get(i + k).text).equals(COIN_DEFS[k][1])) exact++;
+                        if (k > 0) {
+                            float gap = two.get(i + k).x0 - two.get(i + k - 1).x0;
+                            spaced &= gap > 0.03f && gap < 0.1f;
+                        }
+                    }
+                    if (spaced && exact >= minExact) {
+                        Box[] boxes = new Box[5];
+                        for (int k = 0; k < 5; k++) {
+                            Word w = two.get(i + k);
+                            boxes[k] = new Box(w.x0, w.x1, w.y0, w.y1);
+                        }
+                        out.add(boxes);
+                        break;
+                    }
+                }
+            }
+            return out;
+        }
+
+        // ---- Capacités et traits ----
+
+        private int featureListLastPage = -1;
+
+        private List<String> readFeatureNames() {
+            List<String> names = new ArrayList<>();
+            Box flaws = findLabel(main, "DEFAUTS", 0.66f, 1f, 0.2f, 1f);
+            if (flaws == null) {
+                warnings.add("Liste « Capacités et traits » introuvable : non lue.");
+                return names;
+            }
+            List<String> ignored = new ArrayList<>();
+            Box close = findLabel(main, "CAPACITES ET TRAITS", 0.66f, 1f, flaws.y1, 1f);
+            addFeatureLines(names, ignored, wordsIn(main, 0.66f, 1f, flaws.y1 + 0.002f, close != null ? close.y0 - 0.001f : 1f));
+            featureListLastPage = main.index;
+            // Liste continuée sur la page suivante jusqu'au libellé de fermeture.
+            int idx = pages.indexOf(main);
+            while (close == null && idx + 1 < pages.size()) {
+                Page next = pages.get(++idx);
+                close = findLabel(next, "CAPACITES ET TRAITS", 0.66f, 1f, 0f, 1f);
+                if (close == null) break;
+                addFeatureLines(names, ignored, wordsIn(next, 0.66f, 1f, 0f, close.y0 - 0.001f));
+                featureListLastPage = next.index;
+            }
+            if (!ignored.isEmpty()) {
+                warnings.add("Capacités ignorées (sans nom lisible) : « " + String.join(" », « ", ignored) + " ».");
+            }
+            return names;
+        }
+
+        private void addFeatureLines(List<String> names, List<String> ignored, List<Word> words) {
+            for (Line l : buildLines(words)) {
+                String t = l.text();
+                if (t.isEmpty()) continue;
+                if (!t.matches(".*\\p{L}.*")) {
+                    ignored.add(t);
+                    continue;
+                }
+                warnIfTruncated("Capacité", t);
+                names.add(t);
+            }
+        }
+
+        private JSONArray buildFeatures(List<String> names, List<String> stream) throws JSONException {
+            JSONArray out = new JSONArray();
+            List<String> normNames = new ArrayList<>();
+            for (String n : names) normNames.add(normKey(n));
+            List<String> noDesc = new ArrayList<>();
+            for (String name : names) {
+                String key = normKey(name);
+                String desc = "";
+                for (int i = 0; i < stream.size(); i++) {
+                    if (!matchesName(stream.get(i), key)) continue;
+                    StringBuilder sb = new StringBuilder();
+                    for (int j = i + 1; j < stream.size(); j++) {
+                        String line = stream.get(j);
+                        if (normNames.contains(normKey(line)) || isSpellHeader(line)
+                                || (j + 1 < stream.size() && isSpellHeader(stream.get(j + 1)))) {
+                            break;
+                        }
+                        sb.append(sb.length() > 0 ? " " : "").append(line);
+                    }
+                    desc = sb.toString().trim();
+                    if (!desc.isEmpty()) break;
+                }
+                if (desc.isEmpty()) noDesc.add(name);
+                JSONObject f = new JSONObject();
+                f.put("name", name);
+                f.put("source", "");
+                f.put("desc", stripMarkdown(desc));
+                out.put(f);
+            }
+            if (!noDesc.isEmpty()) {
+                warnings.add("Description introuvable pour : " + String.join(", ", noDesc) + ".");
+            }
+            return out;
+        }
+
+        /**
+         * Lignes des pages de description (capacités et sorts), colonne par colonne. Exclut les pages
+         * d'en-tête, de débordement d'équipement et la page récapitulative des sorts.
+         */
+        private List<String> descriptionStream() {
+            List<String> stream = new ArrayList<>();
+            for (Page p : pages) {
+                if (p.index <= Math.max(main.index, featureListLastPage)) continue;
+                if (!findCoinHeaders(p).isEmpty() || findLabel(p, "TOURS DE MAGIE", 0f, 1f, 0f, 1f) != null) continue;
+                float[][] cols = {{0f, 0.33f}, {0.33f, 0.65f}, {0.65f, 1.01f}};
+                for (float[] c : cols) {
+                    for (Line l : buildLines(wordsIn(p, c[0], c[1], 0f, 1f))) {
+                        String t = l.text();
+                        if (t.isEmpty() || norm(t).equals("CAPACITES ET TRAITS")) continue;
+                        stream.add(t);
+                    }
+                }
+            }
+            return stream;
+        }
+
+        // ---- Sorts ----
+
+        private void readSpells(JSONObject root, List<String> stream) throws JSONException {
+            Map<String, JSONObject> spells = new LinkedHashMap<>();
+            JSONArray slotsMax = root.getJSONArray("spellSlotsMax");
+
+            // 1) Page récapitulative : caractéristique d'incantation, emplacements, sorts par niveau.
+            for (Page p : pages) {
+                Box cantrips = findLabel(p, "TOURS DE MAGIE", 0f, 1f, 0f, 1f);
+                if (cantrips == null) continue;
+                readSpellAbility(root, p, cantrips);
+                float[][] cols = {{0f, 0.33f}, {0.33f, 0.65f}, {0.65f, 1.01f}};
+                for (float[] c : cols) {
+                    int level = -1;
+                    for (Line l : buildLines(wordsIn(p, c[0], c[1], cantrips.y0 - 0.01f, 1f))) {
+                        String t = l.text();
+                        if (norm(t).startsWith("0 TOURS DE MAGIE")) {
+                            level = 0;
+                            continue;
+                        }
+                        Matcher m = Pattern.compile("^([1-9])\\s+(\\d{1,2})$").matcher(t);
+                        if (m.find()) {
+                            level = parseIntSafe(m.group(1), -1);
+                            slotsMax.put(level - 1, parseIntSafe(m.group(2), 0));
+                            continue;
+                        }
+                        if (level >= 0 && t.matches(".*\\p{L}.*")) {
+                            warnIfTruncated("Sort", t);
+                            JSONObject sp = new JSONObject();
+                            sp.put("level", level);
+                            sp.put("name", t);
+                            sp.put("school", "");
+                            sp.put("notes", "");
+                            spells.put(normKey(t), sp);
+                        }
+                    }
+                }
+                break;
             }
 
-            root.put("backstory", rawText.length() > 6000 ? rawText.substring(0, 6000) : rawText);
-            return root;
-        } catch (JSONException e) {
-            return new JSONObject();
+            // 2) Fiches détaillées : école, niveau, durée d'incantation, portée, etc.
+            for (int i = 1; i < stream.size(); i++) {
+                Matcher hdr = SPELL_HEADER.matcher(stream.get(i).trim());
+                if (!hdr.find()) continue;
+                String name = stream.get(i - 1).trim();
+                int level = "cantrip".equalsIgnoreCase(hdr.group(2)) ? 0 : parseIntSafe(hdr.group(2), 0);
+                List<String> notes = new ArrayList<>();
+                String currentLabel = null;
+                StringBuilder value = new StringBuilder();
+                for (int j = i + 1; j < stream.size(); j++) {
+                    if (j + 1 < stream.size() && isSpellHeader(stream.get(j + 1))) break;
+                    String line = stream.get(j);
+                    String[] field = matchSpellField(line);
+                    if (field != null) {
+                        if (currentLabel != null && !"Description".equals(currentLabel)) {
+                            notes.add(currentLabel + " : " + value.toString().trim());
+                        }
+                        currentLabel = field[0];
+                        value.setLength(0);
+                        value.append(field[1]);
+                        if ("Description".equals(currentLabel)) break;
+                    } else if (currentLabel != null) {
+                        value.append(' ').append(line);
+                    }
+                }
+                if (currentLabel != null && !"Description".equals(currentLabel)) {
+                    notes.add(currentLabel + " : " + value.toString().trim());
+                }
+                JSONObject sp = findSpell(spells, name);
+                if (sp == null) {
+                    sp = new JSONObject();
+                    sp.put("name", name);
+                    spells.put(normKey(name), sp);
+                } else if (sp.optString("name").contains(TRUNCATION)) {
+                    sp.put("name", name);
+                }
+                sp.put("level", level);
+                sp.put("school", hdr.group(1).toLowerCase(Locale.ROOT));
+                sp.put("notes", String.join(" • ", notes));
+            }
+
+            JSONArray arr = new JSONArray();
+            for (JSONObject sp : spells.values()) {
+                if (!sp.has("school")) sp.put("school", "");
+                if (!sp.has("notes")) sp.put("notes", "");
+                arr.put(sp);
+            }
+            root.put("spells", arr);
         }
-    }
 
-    private static boolean containsAnyKnownClass(String text) {
-        for (String cls : KNOWN_CLASSES) {
-            if (containsWord(text, cls)) return true;
-        }
-        return false;
-    }
-
-    private static boolean containsAnyKnownRace(String text) {
-        for (String r : KNOWN_RACES) {
-            if (containsWord(text, r)) return true;
-        }
-        return false;
-    }
-
-    private static List<PositionedToken> extractPageTokens(PDDocument doc, int pageNumber) throws IOException {
-        final List<PositionedToken> tokens = new ArrayList<>();
-        final float pageWidth = doc.getPage(pageNumber - 1).getMediaBox() != null
-                ? doc.getPage(pageNumber - 1).getMediaBox().getWidth()
-                : 612f;
-
-        PDFTextStripper stripper = new PDFTextStripper() {
-            @Override
-            protected void writeString(String text, List<TextPosition> textPositions) throws IOException {
-                if (text == null || text.trim().isEmpty() || textPositions == null || textPositions.isEmpty()) {
+        private void readSpellAbility(JSONObject root, Page p, Box cantrips) throws JSONException {
+            for (Word w : wordsIn(p, 0.3f, 0.66f, 0f, cantrips.y0)) {
+                String t = norm(w.text);
+                for (int i = 0; i < 6; i++) {
+                    if (t.equals(norm(ABILITY_LABELS[i]))) {
+                        root.put("spellAbility", ABILITY_KEYS[i]);
+                        return;
+                    }
+                }
+                if (t.startsWith("AUCUN")) {
+                    root.put("spellAbility", "none");
                     return;
                 }
-                TextPosition first = textPositions.get(0);
-                tokens.add(new PositionedToken(text.trim(), first.getXDirAdj(), first.getYDirAdj(), pageWidth));
+            }
+            warnings.add("Caractéristique d'incantation illisible : à compléter.");
+        }
+
+        private JSONObject findSpell(Map<String, JSONObject> spells, String name) {
+            String key = normKey(name);
+            JSONObject exact = spells.get(key);
+            if (exact != null) return exact;
+            for (Map.Entry<String, JSONObject> e : spells.entrySet()) {
+                String k = e.getKey();
+                if (e.getValue().optString("name").contains(TRUNCATION) && key.startsWith(k)) return e.getValue();
+            }
+            return null;
+        }
+
+        // ---- Outils de signalement ----
+
+        private String warnIfTruncated(String field, String value) {
+            if (value != null && value.trim().endsWith(TRUNCATION)) {
+                warnings.add(field + " tronqué par Roll20 : « " + value + " ».");
+            }
+            return value;
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Extraction des mots (texte PDF)
+    // ------------------------------------------------------------------------------------------
+
+    private static List<Word> extractTextWords(PDDocument doc, int pageIndex) throws IOException {
+        final List<TextPosition> chars = new ArrayList<>();
+        PDFTextStripper stripper = new PDFTextStripper() {
+            @Override
+            protected void writeString(String text, List<TextPosition> textPositions) {
+                if (textPositions != null) chars.addAll(textPositions);
             }
         };
-        stripper.setStartPage(pageNumber);
-        stripper.setEndPage(pageNumber);
+        stripper.setStartPage(pageIndex + 1);
+        stripper.setEndPage(pageIndex + 1);
         stripper.setSortByPosition(true);
         stripper.getText(doc);
-        return tokens;
-    }
 
-    private static PageZones buildPageZones(int pageNumber, List<PositionedToken> tokens) {
-        List<PositionedToken> leftTokens = new ArrayList<>();
-        List<PositionedToken> centerTokens = new ArrayList<>();
-        List<PositionedToken> rightTokens = new ArrayList<>();
+        PDRectangle box = doc.getPage(pageIndex).getCropBox();
+        float pw = box != null && box.getWidth() > 0 ? box.getWidth() : 612f;
+        float ph = box != null && box.getHeight() > 0 ? box.getHeight() : 792f;
 
-        for (PositionedToken t : tokens) {
-            float ratioX = t.x / t.pageWidth;
-            if (ratioX < 0.34f) {
-                leftTokens.add(t);
-            } else if (ratioX < 0.67f) {
-                centerTokens.add(t);
-            } else {
-                rightTokens.add(t);
+        List<Word> words = new ArrayList<>();
+        StringBuilder sb = new StringBuilder();
+        float x0 = 0, x1 = 0, y0 = 0, y1 = 0, lastBase = 0, lastSize = 0;
+        for (TextPosition tp : chars) {
+            String u = tp.getUnicode();
+            float x = tp.getXDirAdj();
+            float base = tp.getYDirAdj();
+            float hgt = Math.max(tp.getHeightDir(), 1f);
+            float size = Math.max(tp.getFontSizeInPt(), hgt);
+            boolean space = u == null || u.trim().isEmpty();
+            boolean breakWord = sb.length() > 0 && (space
+                    || Math.abs(base - lastBase) > 0.5f * lastSize
+                    || x - x1 > 0.25f * size
+                    || x < x1 - 0.5f * size);
+            if (breakWord) {
+                words.add(new Word(sb.toString(), x0 / pw, x1 / pw, y0 / ph, y1 / ph));
+                sb.setLength(0);
             }
+            if (space) continue;
+            if (sb.length() == 0) {
+                x0 = x;
+                y0 = base - hgt;
+                y1 = base;
+            }
+            sb.append(u);
+            x1 = x + tp.getWidthDirAdj();
+            y0 = Math.min(y0, base - hgt);
+            y1 = Math.max(y1, base);
+            lastBase = base;
+            lastSize = size;
         }
-
-        List<String> leftLines = clusterTokensToLines(leftTokens);
-        List<String> centerLines = clusterTokensToLines(centerTokens);
-        List<String> rightLines = clusterTokensToLines(rightTokens);
-
-        List<String> allLines = new ArrayList<>();
-        allLines.addAll(leftLines);
-        allLines.addAll(centerLines);
-        allLines.addAll(rightLines);
-        return new PageZones(pageNumber, leftLines, centerLines, rightLines, allLines);
+        if (sb.length() > 0) words.add(new Word(sb.toString(), x0 / pw, x1 / pw, y0 / ph, y1 / ph));
+        return words;
     }
 
-    private static List<String> clusterTokensToLines(List<PositionedToken> tokens) {
-        List<String> result = new ArrayList<>();
-        if (tokens.isEmpty()) return result;
+    private static int countLetterWords(List<Word> words) {
+        int n = 0;
+        for (Word w : words) if (w.text.matches(".*\\p{L}.*")) n++;
+        return n;
+    }
 
-        List<PositionedToken> sorted = new ArrayList<>(tokens);
-        sorted.sort((a, b) -> {
-            if (Math.abs(a.y - b.y) > 4.5f) {
-                return Float.compare(a.y, b.y);
-            }
-            return Float.compare(a.x, b.x);
-        });
+    // ------------------------------------------------------------------------------------------
+    // Géométrie : recherche de libellés, zones, lignes
+    // ------------------------------------------------------------------------------------------
 
-        float currentY = sorted.get(0).y;
-        StringBuilder buf = new StringBuilder();
-        for (PositionedToken t : sorted) {
-            if (Math.abs(t.y - currentY) > 4.5f) {
-                String line = buf.toString().trim();
-                if (!line.isEmpty()) result.add(line);
-                buf.setLength(0);
-                currentY = t.y;
-            } else if (buf.length() > 0) {
-                buf.append(' ');
-            }
-            buf.append(t.text);
+    /** Premier libellé (de haut en bas) dont le début est dans la zone donnée. */
+    static Box findLabel(Page p, String phrase, float xMin, float xMax, float yMin, float yMax) {
+        for (Box b : findLabels(p, phrase)) {
+            if (b.x0 >= xMin && b.x0 <= xMax && b.y0 >= yMin && b.y0 <= yMax) return b;
         }
-        String last = buf.toString().trim();
-        if (!last.isEmpty()) result.add(last);
-        return result;
+        return null;
     }
 
-    private static List<PageZones> splitIntoPageZones(String rawText) {
-        List<PageZones> out = new ArrayList<>();
-        int pageNum = 1;
-        List<String> current = new ArrayList<>();
-
-        for (String line : rawText.split("\n")) {
-            String t = line.trim();
-            if (t.isEmpty()) continue;
-            Matcher m = Pattern.compile("^=== PAGE (\\d+) ===$").matcher(t);
-            if (m.find()) {
-                if (!current.isEmpty()) {
-                    out.add(new PageZones(pageNum, new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), current));
-                    current = new ArrayList<>();
+    /**
+     * Occurrences d'un libellé : suite de mots voisins sur une même ligne dont la concaténation
+     * (sans espaces, sans accents, en majuscules) égale le libellé. Tolère les découpages de l'OCR
+     * et, sur les pages OCR, quelques lettres mal lues (« NTELLIGENCE », « POJNTS »).
+     */
+    static List<Box> findLabels(Page p, String phrase) {
+        String target = norm(phrase).replace(" ", "");
+        int tolerance = p.fromOcr && target.length() >= 5 ? Math.max(1, target.length() / 6) : 0;
+        List<Box> out = new ArrayList<>();
+        for (Word start : p.words) {
+            String acc = norm(start.text).replace(" ", "");
+            if (acc.isEmpty() || !prefixMatches(acc, target, tolerance)) continue;
+            Word last = start;
+            float x1 = start.x1, y0 = start.y0, y1 = start.y1;
+            while (!labelMatches(acc, target, tolerance)) {
+                Word next = null;
+                for (Word w : p.words) {
+                    if (w.x0 >= last.x0 + 0.001f && w.x0 - last.x1 < 0.06f
+                            && Math.abs(w.yc() - last.yc()) < 0.6f * Math.max(w.h(), last.h())
+                            && (next == null || w.x0 < next.x0)) {
+                        next = w;
+                    }
                 }
-                pageNum = parseIntSafe(m.group(1), pageNum + 1);
-                continue;
+                if (next == null) break;
+                String cand = acc + norm(next.text).replace(" ", "");
+                if (!prefixMatches(cand, target, tolerance)) break;
+                acc = cand;
+                last = next;
+                x1 = Math.max(x1, next.x1);
+                y0 = Math.min(y0, next.y0);
+                y1 = Math.max(y1, next.y1);
             }
-            current.add(t);
+            if (labelMatches(acc, target, tolerance)) out.add(new Box(start.x0, x1, y0, y1));
         }
-        if (!current.isEmpty()) {
-            out.add(new PageZones(pageNum, new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), current));
+        Collections.sort(out, (a, b) -> Float.compare(a.y0, b.y0));
+        return out;
+    }
+
+    private static boolean labelMatches(String acc, String target, int tolerance) {
+        if (tolerance == 0) return acc.equals(target);
+        return Math.abs(acc.length() - target.length()) <= tolerance && editDistance(acc, target) <= tolerance;
+    }
+
+    /** acc peut-il être le début du libellé (à la tolérance près) ? */
+    private static boolean prefixMatches(String acc, String target, int tolerance) {
+        if (tolerance == 0) return target.startsWith(acc);
+        if (acc.length() > target.length() + tolerance) return false;
+        int best = Integer.MAX_VALUE;
+        for (int len = Math.max(0, acc.length() - tolerance); len <= Math.min(target.length(), acc.length() + tolerance); len++) {
+            best = Math.min(best, editDistance(acc, target.substring(0, len)));
+        }
+        return best <= tolerance;
+    }
+
+    private static int editDistance(String a, String b) {
+        int[] prev = new int[b.length() + 1], cur = new int[b.length() + 1];
+        for (int j = 0; j <= b.length(); j++) prev[j] = j;
+        for (int i = 1; i <= a.length(); i++) {
+            cur[0] = i;
+            for (int j = 1; j <= b.length(); j++) {
+                int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+                cur[j] = Math.min(Math.min(cur[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+            }
+            int[] t = prev;
+            prev = cur;
+            cur = t;
+        }
+        return prev[b.length()];
+    }
+
+    /** Mots dont le centre est dans le rectangle donné. */
+    static List<Word> wordsIn(Page p, float x0, float x1, float y0, float y1) {
+        List<Word> out = new ArrayList<>();
+        for (Word w : p.words) {
+            float cx = (w.x0 + w.x1) / 2f;
+            float cy = w.yc();
+            if (w.x0 >= x0 && cx < x1 && cy >= y0 && cy < y1) out.add(w);
         }
         return out;
     }
 
-    private static String joinLines(List<String> lines) {
-        StringBuilder sb = new StringBuilder();
-        for (String l : lines) {
-            sb.append(l).append('\n');
-        }
-        return sb.toString();
-    }
-
-    private static int extractLevel(List<String> lines, String rawText) {
-        Matcher m = Pattern.compile("(?:NIVEAU|LEVEL|NIV\\.?)\\s*:?\\s*(\\d{1,2})", Pattern.CASE_INSENSITIVE)
-                .matcher(rawText);
-        if (m.find()) {
-            return clamp(parseIntSafe(m.group(1), 1), 1, 20);
-        }
-        for (int i = 0; i < lines.size() - 1; i++) {
-            if ("Total".equalsIgnoreCase(lines.get(i).trim())) {
-                String next = lines.get(i + 1).trim();
-                if (next.matches("\\d{1,2}")) {
-                    int val = parseIntSafe(next, 1);
-                    if (val >= 1 && val <= 20) {
-                        return val;
-                    }
-                }
+    /** Regroupe des mots en lignes (de haut en bas, mots de gauche à droite). */
+    static List<Line> buildLines(List<Word> words) {
+        List<Word> sorted = sortByY(words);
+        List<Line> lines = new ArrayList<>();
+        Line cur = null;
+        for (Word w : sorted) {
+            if (cur == null || Math.abs(w.yc() - cur.yc()) > 0.5f * Math.max(w.h(), cur.y1 - cur.y0)) {
+                cur = new Line();
+                lines.add(cur);
             }
+            cur.add(w);
         }
-        return 1;
+        for (Line l : lines) Collections.sort(l.words, (a, b) -> Float.compare(a.x0, b.x0));
+        return lines;
     }
 
-    private static String findLineBeforeLabelContaining(List<String> lines, String fragment) {
-        String upFrag = fragment.toUpperCase(Locale.ROOT);
-        for (int i = 1; i < lines.size(); i++) {
-            if (lines.get(i).toUpperCase(Locale.ROOT).contains(upFrag)) {
-                return lines.get(i - 1).trim();
+    private static List<Word> sortByY(List<Word> words) {
+        List<Word> s = new ArrayList<>(words);
+        Collections.sort(s, (a, b) -> Float.compare(a.yc(), b.yc()));
+        return s;
+    }
+
+    private static List<Word> sortByX(List<Word> words) {
+        List<Word> s = new ArrayList<>(words);
+        Collections.sort(s, (a, b) -> Float.compare(a.x0, b.x0));
+        return s;
+    }
+
+    private static String joinWords(List<Word> words) {
+        StringBuilder sb = new StringBuilder();
+        for (Line l : buildLines(words)) {
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(l.text());
+        }
+        return sb.toString().trim();
+    }
+
+    /** Lignes -> texte ; un interligne nettement plus grand que l'interligne médian marque un nouveau paragraphe. */
+    private static String paragraphs(List<Line> lines) {
+        List<Line> kept = new ArrayList<>();
+        for (Line l : lines) if (!l.text().isEmpty()) kept.add(l);
+        List<Float> pitches = new ArrayList<>();
+        for (int i = 1; i < kept.size(); i++) pitches.add(kept.get(i).y0 - kept.get(i - 1).y0);
+        Collections.sort(pitches);
+        float median = pitches.isEmpty() ? 0f : pitches.get(pitches.size() / 2);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < kept.size(); i++) {
+            if (i > 0) {
+                float pitch = kept.get(i).y0 - kept.get(i - 1).y0;
+                sb.append(pitch > 1.5f * median ? "\n\n" : " ");
+            }
+            sb.append(kept.get(i).text());
+        }
+        return sb.toString().trim();
+    }
+
+    private static Integer firstInt(List<Word> words) {
+        for (Word w : sortByX(sortByY(words))) {
+            Integer v = parseIntToken(w.text);
+            if (v != null) return v;
+        }
+        return null;
+    }
+
+    /** Entier signé isolé ; corrige les confusions courantes de l'OCR (O->0, l/I->1). */
+    private static Integer parseIntToken(String raw) {
+        if (raw == null) return null;
+        String t = raw.trim().replace('−', '-').replace('–', '-');
+        if (t.matches("^[+-]?[0-9OolI|]{1,7}$") && t.matches(".*\\d.*")) {
+            t = t.replace('O', '0').replace('o', '0').replace('l', '1').replace('I', '1').replace('|', '1');
+        }
+        if (!INT_TOKEN.matcher(t).matches()) return null;
+        return parseIntSafe(t, 0);
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Texte
+    // ------------------------------------------------------------------------------------------
+
+    /** Majuscules, sans accents, apostrophes et points de suspension unifiés, espaces réduits. */
+    static String norm(String s) {
+        if (s == null) return "";
+        String n = Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}", "");
+        n = n.replace('’', '\'').replace('‘', '\'').replace("...", TRUNCATION);
+        return n.toUpperCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
+    }
+
+    /** Clé de comparaison de noms : sans « … » final ni ponctuation. */
+    private static String normKey(String s) {
+        return norm(s).replace(TRUNCATION, "").replaceAll("[^A-Z0-9]", "");
+    }
+
+    private static boolean matchesName(String line, String key) {
+        String k = normKey(line);
+        return !k.isEmpty() && (k.equals(key) || (line.contains(TRUNCATION) && key.startsWith(k)));
+    }
+
+    private static boolean isSpellHeader(String line) {
+        return SPELL_HEADER.matcher(line.trim()).find();
+    }
+
+    /** {libellé, valeur} si la ligne commence par un champ de fiche de sort. */
+    private static String[] matchSpellField(String line) {
+        String n = norm(line);
+        for (String[] f : SPELL_FIELDS) {
+            if (n.startsWith(f[0])) {
+                String rest = n.substring(f[0].length()).trim();
+                if (!rest.startsWith(":")) continue;
+                int colon = line.indexOf(':');
+                return new String[]{f[1], colon >= 0 ? line.substring(colon + 1).trim() : ""};
             }
         }
         return null;
     }
 
-    private static boolean isLabelLine(String s) {
-        String up = s.toUpperCase(Locale.ROOT);
-        return up.contains("DUNGEONS")
-                || up.contains("NOM DU PERSONNAGE")
-                || up.contains("CLASSE ET NIVEAU")
-                || up.contains("HISTORIQUE")
-                || up.contains("ALIGNEMENT")
-                || up.contains("POINTS D'EXPÉRIENCE")
-                || up.contains("INSPIRATION")
-                || up.equals("RACE");
+    private static String stripMarkdown(String s) {
+        if (s == null) return "";
+        return s.replace("**", "")
+                .replaceAll("(?<=^|\\s)_(?=\\S)", "")
+                .replaceAll("(?<=\\S)_(?=\\s|$|[.,;:!?])", "")
+                .trim();
     }
 
-    private static boolean containsWord(String text, String word) {
-        Pattern p = Pattern.compile(
-                "\\b" + Pattern.quote(word) + "\\b",
-                Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
-        );
-        return p.matcher(text).find();
+    private static String append(String base, String add) {
+        return base.isEmpty() ? add : base + " " + add;
+    }
+
+    private static String truncate(String s, int max) {
+        return s.length() > max ? s.substring(0, max) : s;
+    }
+
+    private static String dumpText(List<Page> pages) {
+        StringBuilder sb = new StringBuilder();
+        for (Page p : pages) {
+            sb.append("=== PAGE ").append(p.index + 1).append(p.fromOcr ? " (OCR)" : "").append(" ===\n");
+            for (Line l : buildLines(p.words)) sb.append(l.text()).append('\n');
+            sb.append('\n');
+        }
+        return sb.toString().trim();
     }
 
     private static String queryDisplayName(Context context, Uri uri) {
@@ -825,7 +1549,151 @@ public final class PdfCharacterImporter {
         }
     }
 
-    private static int clamp(int val, int min, int max) {
-        return Math.max(min, Math.min(max, val));
+    // ------------------------------------------------------------------------------------------
+    // Implémentations Android (hors ligne) : rendu PdfRenderer + OCR ML Kit embarqué
+    // ------------------------------------------------------------------------------------------
+
+    /** Largeur de rendu en pixels : assez fine pour l'OCR des petits caractères de la fiche. */
+    private static final int RENDER_WIDTH_PX = 1800;
+
+    static final class BitmapPageImage implements PageImage {
+        final Bitmap bitmap;
+
+        BitmapPageImage(Bitmap bitmap) {
+            this.bitmap = bitmap;
+        }
+
+        @Override public int width() { return bitmap.getWidth(); }
+        @Override public int height() { return bitmap.getHeight(); }
+
+        @Override
+        public int luminance(int x, int y) {
+            int c = bitmap.getPixel(x, y);
+            return (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000;
+        }
+    }
+
+    static final class AndroidPageRenderer implements PageRenderer {
+        private final ParcelFileDescriptor fd;
+        private final PdfRenderer pdfRenderer;
+        private final Map<Integer, BitmapPageImage> cache = new LinkedHashMap<>();
+
+        AndroidPageRenderer(File pdf) throws IOException {
+            fd = ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY);
+            pdfRenderer = new PdfRenderer(fd);
+        }
+
+        @Override
+        public synchronized PageImage render(int pageIndex) {
+            BitmapPageImage cached = cache.get(pageIndex);
+            if (cached != null) return cached;
+            if (pageIndex < 0 || pageIndex >= pdfRenderer.getPageCount()) return null;
+            try (PdfRenderer.Page page = pdfRenderer.openPage(pageIndex)) {
+                float scale = RENDER_WIDTH_PX / (float) page.getWidth();
+                Bitmap bmp = Bitmap.createBitmap(
+                        RENDER_WIDTH_PX, Math.round(page.getHeight() * scale), Bitmap.Config.ARGB_8888);
+                bmp.eraseColor(Color.WHITE);
+                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                BitmapPageImage img = new BitmapPageImage(bmp);
+                // Une seule page gardée en mémoire (la page principale est relue pour les pastilles).
+                for (BitmapPageImage old : cache.values()) old.bitmap.recycle();
+                cache.clear();
+                cache.put(pageIndex, img);
+                return img;
+            }
+        }
+
+        @Override
+        public synchronized void close() throws IOException {
+            for (BitmapPageImage img : cache.values()) img.bitmap.recycle();
+            cache.clear();
+            pdfRenderer.close();
+            fd.close();
+        }
+    }
+
+    /** OCR latin ML Kit, modèle embarqué dans l'APK (aucun téléchargement, aucun réseau). */
+    static final class MlKitOcrEngine implements OcrEngine {
+        private TextRecognizer recognizer;
+
+        @Override
+        public List<Word> recognize(PageImage image) throws IOException {
+            if (!(image instanceof BitmapPageImage)) return Collections.emptyList();
+            Bitmap bmp = ((BitmapPageImage) image).bitmap;
+            return toPage(run(bmp), bmp.getWidth(), bmp.getHeight(), 0f, 0f, 1f, 1f);
+        }
+
+        @Override
+        public List<Word> recognizeRegion(PageImage image, Box region) throws IOException {
+            if (!(image instanceof BitmapPageImage)) return Collections.emptyList();
+            Bitmap src = ((BitmapPageImage) image).bitmap;
+            int x = Math.max(0, Math.round(region.x0 * src.getWidth()));
+            int y = Math.max(0, Math.round(region.y0 * src.getHeight()));
+            int w = Math.min(src.getWidth() - x, Math.round((region.x1 - region.x0) * src.getWidth()));
+            int h = Math.min(src.getHeight() - y, Math.round((region.y1 - region.y0) * src.getHeight()));
+            if (w < 4 || h < 4) return Collections.emptyList();
+            Bitmap crop = Bitmap.createBitmap(src, x, y, w, h);
+            Bitmap zoomed = Bitmap.createScaledBitmap(crop, w * 3, h * 3, true);
+            try {
+                float fx = w / (float) src.getWidth(), fy = h / (float) src.getHeight();
+                return toPage(run(zoomed), zoomed.getWidth(), zoomed.getHeight(),
+                        x / (float) src.getWidth(), y / (float) src.getHeight(), fx, fy);
+            } finally {
+                if (zoomed != crop) zoomed.recycle();
+                if (crop != src) crop.recycle();
+            }
+        }
+
+        private Text run(Bitmap bmp) throws IOException {
+            if (recognizer == null) {
+                recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+            }
+            try {
+                return Tasks.await(recognizer.process(InputImage.fromBitmap(bmp, 0)));
+            } catch (ExecutionException e) {
+                throw new IOException("Échec de la reconnaissance de texte (OCR) : " + e.getMessage(), e);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Reconnaissance de texte interrompue.", e);
+            }
+        }
+
+        /** Boîtes en pixels de l'image OCR -> fractions de page (image = zone [ox, ox+sx] x [oy, oy+sy]). */
+        private static List<Word> toPage(Text result, float w, float h, float ox, float oy, float sx, float sy) {
+            List<Word> words = new ArrayList<>();
+            for (Text.TextBlock block : result.getTextBlocks()) {
+                for (Text.Line line : block.getLines()) {
+                    for (Text.Element el : line.getElements()) {
+                        Rect r = el.getBoundingBox();
+                        if (r == null || el.getText().trim().isEmpty()) continue;
+                        addOcrWord(words, el.getText().trim(),
+                                ox + r.left / w * sx, ox + r.right / w * sx,
+                                oy + r.top / h * sy, oy + r.bottom / h * sy);
+                    }
+                }
+            }
+            return words;
+        }
+
+        @Override
+        public void close() {
+            if (recognizer != null) recognizer.close();
+        }
+    }
+
+    /**
+     * Normalise un mot OCR : « .. » / « ... » final -> « … » ; un mot collé par la troncature Roll20
+     * (« vi...Sage ») est séparé en deux, la position étant répartie au prorata des caractères.
+     */
+    static void addOcrWord(List<Word> out, String text, float x0, float x1, float y0, float y1) {
+        Matcher m = Pattern.compile("^(.*?\\p{L})(\\.{2,3}|…)(\\p{L}.*)$").matcher(text);
+        if (m.find()) {
+            String left = m.group(1) + TRUNCATION;
+            float split = x0 + (x1 - x0) * (m.group(1).length() + m.group(2).length()) / (float) text.length();
+            out.add(new Word(left, x0, split, y0, y1));
+            out.add(new Word(m.group(3), split, x1, y0, y1));
+            return;
+        }
+        out.add(new Word(text.replaceAll("(\\p{L})\\.{2,3}$", "$1" + TRUNCATION), x0, x1, y0, y1));
     }
 }
