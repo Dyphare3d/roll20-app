@@ -33,7 +33,7 @@ jobs:
       - name: Générer le projet Android et compiler roll20-app.apk
         run: |
           mkdir -p Roll20AppAndroid/app/src/main/java/com/roll20app/vttvault
-          cp MainActivity.java Roll20AppAndroid/app/src/main/java/com/roll20app/vttvault/MainActivity.java
+          cp ./*.java Roll20AppAndroid/app/src/main/java/com/roll20app/vttvault/
 
           cat << 'EOF' > Roll20AppAndroid/app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
