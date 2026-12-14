@@ -6,43 +6,169 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public class CharacterSheet {
 
     public static final String[] ABILITY_KEYS = {"str", "dex", "con", "int", "wis", "cha"};
     public static final String[] ABILITY_LABELS = {
-        "FORCE", "DEXTÉRITÉ", "CONSTITUTION", "INTELLIGENCE", "SAGESSE", "CHARISME"
-    };
-    public static final String[] ABILITY_SHORTS = {"FOR", "DEX", "CON", "INT", "SAG", "CHA"};
-
-    public static final String[][] SKILLS_META = {
-        {"acrobatics", "Acrobaties", "dex", "DEX"},
-        {"arcana", "Arcanes", "int", "INT"},
-        {"athletics", "Athlétisme", "str", "FOR"},
-        {"stealth", "Discrétion", "dex", "DEX"},
-        {"animalHandling", "Dressage", "wis", "SAG"},
-        {"sleightOfHand", "Escamotage", "dex", "DEX"},
-        {"history", "Histoire", "int", "INT"},
-        {"intimidation", "Intimidation", "cha", "CHA"},
-        {"investigation", "Investigation", "int", "INT"},
-        {"medicine", "Médecine", "wis", "SAG"},
-        {"nature", "Nature", "int", "INT"},
-        {"perception", "Perception", "wis", "SAG"},
-        {"insight", "Perspicacité", "wis", "SAG"},
-        {"persuasion", "Persuasion", "cha", "CHA"},
-        {"religion", "Religion", "int", "INT"},
-        {"performance", "Représentation", "cha", "CHA"},
-        {"survival", "Survie", "wis", "SAG"},
-        {"deception", "Tromperie", "cha", "CHA"}
+            "FORCE", "DEXTÉRITÉ", "CONSTITUTION", "INTELLIGENCE", "SAGESSE", "CHARISME"
     };
 
     public static final int[] XP_TABLE = {
-        0, 0, 300, 900, 2700, 6500, 14000, 23000, 34000, 48000, 64000,
-        85000, 100000, 120000, 140000, 165000, 195000, 225000, 265000, 305000, 355000
+            0, 0, 300, 900, 2700, 6500, 14000, 23000, 34000, 48000, 64000,
+            85000, 100000, 120000, 140000, 165000, 195000, 225000, 265000, 305000, 355000
     };
+
+    public static final String[][] SKILLS_META = {
+            {"acrobatics", "Acrobaties", "dex", "Dex"},
+            {"arcana", "Arcanes", "int", "Int"},
+            {"athletics", "Athlétisme", "str", "For"},
+            {"stealth", "Discrétion", "dex", "Dex"},
+            {"animalHandling", "Dressage", "wis", "Sag"},
+            {"sleightOfHand", "Escamotage", "dex", "Dex"},
+            {"history", "Histoire", "int", "Int"},
+            {"intimidation", "Intimidation", "cha", "Cha"},
+            {"investigation", "Investigation", "int", "Int"},
+            {"medicine", "Médecine", "wis", "Sag"},
+            {"nature", "Nature", "int", "Int"},
+            {"perception", "Perception", "wis", "Sag"},
+            {"insight", "Perspicacité", "wis", "Sag"},
+            {"persuasion", "Persuasion", "cha", "Cha"},
+            {"religion", "Religion", "int", "Int"},
+            {"performance", "Représentation", "cha", "Cha"},
+            {"survival", "Survie", "wis", "Sag"},
+            {"deception", "Tromperie", "cha", "Cha"}
+    };
+
+    public enum CompendiumCategory {
+        ALL("Tout voir"),
+        SPELLS("Sorts"),
+        FEATURES("Capacités & Traits"),
+        EQUIPMENT("Équipement"),
+        CLASSES("Classes"),
+        RACES("Races & Historiques");
+
+        public final String label;
+
+        CompendiumCategory(String label) {
+            this.label = label;
+        }
+    }
+
+    public static class CompendiumEntry {
+        public String id;
+        public CompendiumCategory category;
+        public String name;
+        public String subtitle;
+        public int level;
+        public List<String> tags;
+        public String summary;
+        public String details;
+
+        public CompendiumEntry() {
+            this.id = "";
+            this.category = CompendiumCategory.SPELLS;
+            this.name = "";
+            this.subtitle = "";
+            this.level = 0;
+            this.tags = new ArrayList<>();
+            this.summary = "";
+            this.details = "";
+        }
+
+        public CompendiumEntry(
+                String id,
+                CompendiumCategory category,
+                String name,
+                String subtitle,
+                int level,
+                List<String> tags,
+                String summary,
+                String details
+        ) {
+            this.id = id != null ? id : "";
+            this.category = category != null ? category : CompendiumCategory.SPELLS;
+            this.name = name != null ? name : "";
+            this.subtitle = subtitle != null ? subtitle : "";
+            this.level = level;
+            this.tags = tags != null ? new ArrayList<>(tags) : new ArrayList<>();
+            this.summary = summary != null ? summary : "";
+            this.details = details != null ? details : "";
+        }
+
+        public boolean canAddToSheet() {
+            return category == CompendiumCategory.SPELLS
+                    || category == CompendiumCategory.FEATURES
+                    || category == CompendiumCategory.EQUIPMENT;
+        }
+    }
+
+    /**
+     * État de l'onglet Compendium : isolé de la fiche personnage.
+     * Par défaut, activeCategory = ALL (tout est visible d'un coup).
+     */
+    public static class CompendiumBrowserState {
+        public CompendiumCategory activeCategory = CompendiumCategory.ALL;
+        public String searchQuery = "";
+        public int levelFilter = -1; // -1 = tous niveaux
+        public List<CompendiumEntry> entries = new ArrayList<>(buildDefaultCompendiumEntries());
+
+        public List<CompendiumEntry> getVisibleEntries() {
+            String q = searchQuery == null ? "" : searchQuery.trim().toLowerCase(Locale.ROOT);
+            List<CompendiumEntry> out = new ArrayList<>();
+            for (CompendiumEntry e : entries) {
+                if (activeCategory != null && activeCategory != CompendiumCategory.ALL && e.category != activeCategory) {
+                    continue;
+                }
+                if (levelFilter >= 0 && e.category == CompendiumCategory.SPELLS && e.level != levelFilter) {
+                    continue;
+                }
+                if (!q.isEmpty()) {
+                    boolean matches = e.name.toLowerCase(Locale.ROOT).contains(q)
+                            || e.category.label.toLowerCase(Locale.ROOT).contains(q)
+                            || e.subtitle.toLowerCase(Locale.ROOT).contains(q)
+                            || e.summary.toLowerCase(Locale.ROOT).contains(q)
+                            || e.details.toLowerCase(Locale.ROOT).contains(q);
+                    if (!matches) {
+                        for (String tag : e.tags) {
+                            if (tag.toLowerCase(Locale.ROOT).contains(q)) {
+                                matches = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!matches) continue;
+                }
+                out.add(e);
+            }
+            return out;
+        }
+    }
+
+    public static class ClassLevelEntry {
+        public String className;
+        public String subclassName;
+        public int level;
+
+        public ClassLevelEntry(String className, String subclassName, int level) {
+            this.className = className;
+            this.subclassName = subclassName != null ? subclassName : "";
+            this.level = Math.max(1, Math.min(20, level));
+        }
+
+        public String formatDisplay() {
+            String base = className + " " + level;
+            return (subclassName != null && !subclassName.trim().isEmpty())
+                    ? base + " (" + subclassName.trim() + ")"
+                    : base;
+        }
+    }
 
     public static class AttackItem {
         public String name;
@@ -94,9 +220,11 @@ public class CharacterSheet {
 
     public String id;
     public String name = "Nouveau Personnage";
-    public String clazz = "Guerrier";
+    public String clazz = "Classe";
     public String subclass = "";
     public int level = 1;
+    public final List<ClassLevelEntry> classLevels = new ArrayList<>();
+
     public String background = "";
     public String playerName = "";
     public String race = "";
@@ -104,38 +232,40 @@ public class CharacterSheet {
     public String xp = "0";
     public boolean inspiration = false;
 
-    public final Map<String, Integer> abilities = new HashMap<>();
+    public final Map<String, Integer> abilities = new LinkedHashMap<>();
     public final Map<String, Boolean> saveProfs = new HashMap<>();
     public final Map<String, Integer> skillProfs = new HashMap<>();
+    public String proficiencies = "";
 
     public int ac = 10;
     public String speed = "9 m";
     public int hpMax = 10;
     public int hpCurrent = 10;
     public int hpTemp = 0;
-    public String hitDiceTotal = "1d10";
+    public String hitDiceTotal = "1d8";
     public String hitDiceCurrent = "1";
     public final boolean[] deathSuccess = new boolean[3];
     public final boolean[] deathFail = new boolean[3];
 
-    public final Map<String, Integer> coins = new HashMap<>();
     public final List<AttackItem> attacks = new ArrayList<>();
+    public final Map<String, Integer> coins = new LinkedHashMap<>();
     public final List<EquipmentItem> equipment = new ArrayList<>();
-    public String proficiencies = "";
 
     public String traits = "";
     public String ideals = "";
     public String bonds = "";
     public String flaws = "";
+    public final List<FeatureItem> features = new ArrayList<>();
     public String appearance = "";
     public String backstory = "";
-    public final List<FeatureItem> features = new ArrayList<>();
 
     public String spellcastingClass = "";
     public String spellAbility = "none";
-    public final int[] spellSlotsMax = new int[9];
     public final int[] spellSlotsUsed = new int[9];
+    public final int[] spellSlotsMax = new int[9];
     public final List<SpellItem> spells = new ArrayList<>();
+
+    public final transient CompendiumBrowserState compendiumState = new CompendiumBrowserState();
 
     public CharacterSheet(String id) {
         this.id = id;
@@ -143,11 +273,204 @@ public class CharacterSheet {
             abilities.put(k, 10);
             saveProfs.put(k, false);
         }
-        saveProfs.put("str", true);
-        saveProfs.put("con", true);
-        for (String c : Arrays.asList("cp", "sp", "ep", "gp", "pp")) {
-            coins.put(c, 0);
+        for (String[] sk : SKILLS_META) {
+            skillProfs.put(sk[0], 0);
         }
+        coins.put("cp", 0);
+        coins.put("sp", 0);
+        coins.put("ep", 0);
+        coins.put("gp", 0);
+        coins.put("pp", 0);
+    }
+
+    /**
+     * Ajoute un sort, une capacité ou un équipement du compendium à la fiche
+     * sans jamais modifier la classe, la sous-classe, le niveau ni les stats.
+     */
+    public void addCompendiumEntryToSheet(CompendiumEntry entry) {
+        if (entry == null) return;
+        String descText = !entry.details.isEmpty() ? entry.details : entry.summary;
+        if (entry.category == CompendiumCategory.SPELLS) {
+            spells.add(new SpellItem(
+                    Math.max(0, Math.min(9, entry.level)),
+                    entry.name,
+                    entry.subtitle,
+                    descText
+            ));
+        } else if (entry.category == CompendiumCategory.FEATURES) {
+            features.add(new FeatureItem(
+                    entry.name,
+                    entry.subtitle.isEmpty() ? "Compendium" : entry.subtitle,
+                    descText
+            ));
+        } else if (entry.category == CompendiumCategory.EQUIPMENT) {
+            equipment.add(new EquipmentItem(entry.name, 1));
+        }
+    }
+
+    public static List<CompendiumEntry> buildDefaultCompendiumEntries() {
+        List<CompendiumEntry> list = new ArrayList<>();
+        list.add(new CompendiumEntry(
+                "spell_fireball",
+                CompendiumCategory.SPELLS,
+                "Fireball",
+                "Évocation • Niv. 3",
+                3,
+                Arrays.asList("feu", "zone", "3e"),
+                "Éclair de flammes explosif en sphère de 6 m de rayon.",
+                "Incantation : 1 action | Portée : 45 m | Durée : Instantanée. Jet de sauvegarde de Dextérité (8d6 dégâts de feu, moitié en cas de réussite)."
+        ));
+        list.add(new CompendiumEntry(
+                "spell_healing_word",
+                CompendiumCategory.SPELLS,
+                "Mot de guérison",
+                "Évocation • Niv. 1",
+                1,
+                Arrays.asList("soin", "action bonus", "1er"),
+                "Soigne rapidement une créature visible à portée.",
+                "Incantation : 1 action bonus | Portée : 18 m | Durée : Instantanée. Récupère 1d4 + modificateur d'incantation PV."
+        ));
+        list.add(new CompendiumEntry(
+                "feat_darkvision",
+                CompendiumCategory.FEATURES,
+                "Vision dans le noir",
+                "Trait racial",
+                0,
+                Arrays.asList("vision", "obscurité"),
+                "Permet de voir dans l'obscurité comme en lumière vive.",
+                "Dans l'obscurité totale, la zone est perçue en nuances de gris."
+        ));
+        list.add(new CompendiumEntry(
+                "eq_leather_armor",
+                CompendiumCategory.EQUIPMENT,
+                "Armure de cuir",
+                "Armure légère",
+                0,
+                Arrays.asList("armure", "ca"),
+                "CA 11 + modificateur de Dextérité.",
+                "Plastron assoupli et renforcé, sans désavantage aux tests de Discrétion."
+        ));
+        list.add(new CompendiumEntry(
+                "cls_bard",
+                CompendiumCategory.CLASSES,
+                "Barde",
+                "Dé de vie : d8 • Incantation : Charisme",
+                1,
+                Arrays.asList("soutien", "charisme", "sorts"),
+                "Lanceur de sorts polyvalent reposant sur l'Inspiration bardique.",
+                "Consultation libre : n'altère pas la classe actuelle du personnage."
+        ));
+        list.add(new CompendiumEntry(
+                "race_human",
+                CompendiumCategory.RACES,
+                "Humain",
+                "Taille Moyenne • Vitesse 9 m",
+                0,
+                Arrays.asList("polyvalent", "9m"),
+                "Adaptable à tous les rôles et historiques.",
+                "Consultation libre : n'altère pas la race actuelle du personnage."
+        ));
+        return Collections.unmodifiableList(list);
+    }
+
+    public int getTotalLevel() {
+        if (classLevels.isEmpty()) {
+            return Math.max(1, Math.min(20, level));
+        }
+        int sum = 0;
+        for (ClassLevelEntry entry : classLevels) {
+            sum += entry.level;
+        }
+        return Math.max(1, Math.min(20, sum));
+    }
+
+    public int getClassLevel(String targetClassName) {
+        if (targetClassName == null) return 0;
+        for (ClassLevelEntry entry : classLevels) {
+            if (entry.className.equalsIgnoreCase(targetClassName.trim())) {
+                return entry.level;
+            }
+        }
+        if (clazz != null && clazz.equalsIgnoreCase(targetClassName.trim())) {
+            return level;
+        }
+        return 0;
+    }
+
+    public boolean hasClass(String targetClassName) {
+        return getClassLevel(targetClassName) > 0;
+    }
+
+    public void addOrIncrementClassLevel(String className, String subclassName) {
+        if (getTotalLevel() >= 20) return;
+        if (classLevels.isEmpty() && clazz != null && !clazz.trim().isEmpty()) {
+            classLevels.add(new ClassLevelEntry(clazz.trim(), subclass, level));
+        }
+        for (ClassLevelEntry entry : classLevels) {
+            if (entry.className.equalsIgnoreCase(className.trim())) {
+                entry.level += 1;
+                if (subclassName != null && !subclassName.trim().isEmpty()) {
+                    entry.subclassName = subclassName.trim();
+                }
+                syncSummaryFromClassLevels();
+                return;
+            }
+        }
+        classLevels.add(new ClassLevelEntry(className.trim(), subclassName, 1));
+        syncSummaryFromClassLevels();
+    }
+
+    public void syncSummaryFromClassLevels() {
+        if (classLevels.isEmpty()) return;
+        this.level = getTotalLevel();
+        if (classLevels.size() == 1) {
+            this.clazz = classLevels.get(0).className;
+            this.subclass = classLevels.get(0).subclassName;
+        } else {
+            List<String> parts = new ArrayList<>();
+            for (ClassLevelEntry entry : classLevels) {
+                parts.add(entry.formatDisplay());
+            }
+            this.clazz = String.join(" / ", parts);
+            this.subclass = "Multiclasse (Total Niv. " + this.level + "/20)";
+        }
+    }
+
+    public String buildGroupedHitDicePool() {
+        if (classLevels.isEmpty()) {
+            return getTotalLevel() + "d8";
+        }
+        Map<Integer, Integer> poolByDie = new LinkedHashMap<>();
+        for (ClassLevelEntry entry : classLevels) {
+            Dnd5eCompendium.ClassDefinition def = Dnd5eCompendium.getClassDef(entry.className);
+            int sides = def != null ? def.hitDieSides : 8;
+            poolByDie.put(sides, poolByDie.getOrDefault(sides, 0) + entry.level);
+        }
+        List<String> parts = new ArrayList<>();
+        for (Map.Entry<Integer, Integer> e : poolByDie.entrySet()) {
+            parts.add(e.getValue() + "d" + e.getKey());
+        }
+        return String.join(" + ", parts);
+    }
+
+    public static int getAbilityMod(int score) {
+        return (int) Math.floor((score - 10) / 2.0);
+    }
+
+    public static int getProficiencyBonus(int level) {
+        int safe = Math.max(1, Math.min(20, level));
+        return 2 + (safe - 1) / 4;
+    }
+
+    public static String getTierLabel(int level) {
+        if (level <= 4) return "Palier 1 (Apprentis)";
+        if (level <= 10) return "Palier 2 (Héros)";
+        if (level <= 16) return "Palier 3 (Maîtres)";
+        return "Palier 4 (Légendes)";
+    }
+
+    public static String formatSigned(int value) {
+        return value >= 0 ? "+" + value : String.valueOf(value);
     }
 
     public int getAbility(String key) {
@@ -155,33 +478,13 @@ public class CharacterSheet {
         return v != null ? v : 10;
     }
 
-    public void setAbility(String key, int value) {
-        abilities.put(key, Math.max(1, Math.min(30, value)));
+    public void setAbility(String key, int score) {
+        abilities.put(key, Math.max(1, Math.min(30, score)));
     }
 
     public int getSkillRank(String key) {
-        Integer v = skillProfs.get(key);
-        return v != null ? v : 0;
-    }
-
-    public static int getProficiencyBonus(int lvl) {
-        int clamped = Math.max(1, Math.min(20, lvl));
-        return (clamped - 1) / 4 + 2;
-    }
-
-    public static int getAbilityMod(int score) {
-        return (int) Math.floor((score - 10) / 2.0);
-    }
-
-    public static String formatSigned(int n) {
-        return n >= 0 ? "+" + n : String.valueOf(n);
-    }
-
-    public static String getTierLabel(int lvl) {
-        if (lvl <= 4) return "Palier 1 (Apprentis)";
-        if (lvl <= 10) return "Palier 2 (Héros locaux)";
-        if (lvl <= 16) return "Palier 3 (Maîtres du royaume)";
-        return "Palier 4 (Maîtres du monde)";
+        Integer r = skillProfs.get(key);
+        return r != null ? r : 0;
     }
 
     public JSONObject toJson() {
@@ -189,37 +492,55 @@ public class CharacterSheet {
         try {
             obj.put("id", id);
             obj.put("name", name);
-            obj.put("class", clazz);
+            obj.put("clazz", clazz);
             obj.put("subclass", subclass);
-            obj.put("level", level);
+            obj.put("level", getTotalLevel());
+
+            JSONArray clArr = new JSONArray();
+            for (ClassLevelEntry cl : classLevels) {
+                clArr.put(new JSONObject()
+                        .put("className", cl.className)
+                        .put("subclassName", cl.subclassName)
+                        .put("level", cl.level));
+            }
+            obj.put("classLevels", clArr);
+
             obj.put("background", background);
             obj.put("playerName", playerName);
             obj.put("race", race);
             obj.put("alignment", alignment);
             obj.put("xp", xp);
             obj.put("inspiration", inspiration);
-            obj.put("abilities", new JSONObject(abilities));
-            obj.put("saveProfs", new JSONObject(saveProfs));
-            obj.put("skillProfs", new JSONObject(skillProfs));
+
+            JSONObject abObj = new JSONObject();
+            for (Map.Entry<String, Integer> e : abilities.entrySet()) abObj.put(e.getKey(), e.getValue());
+            obj.put("abilities", abObj);
+
+            JSONObject svObj = new JSONObject();
+            for (Map.Entry<String, Boolean> e : saveProfs.entrySet()) svObj.put(e.getKey(), e.getValue());
+            obj.put("saveProfs", svObj);
+
+            JSONObject skObj = new JSONObject();
+            for (Map.Entry<String, Integer> e : skillProfs.entrySet()) skObj.put(e.getKey(), e.getValue());
+            obj.put("skillProfs", skObj);
+
+            obj.put("proficiencies", proficiencies);
             obj.put("ac", ac);
             obj.put("speed", speed);
-            obj.put("hp", new JSONObject().put("max", hpMax).put("current", hpCurrent).put("temp", hpTemp));
+            obj.put("hpMax", hpMax);
+            obj.put("hpCurrent", hpCurrent);
+            obj.put("hpTemp", hpTemp);
             obj.put("hitDiceTotal", hitDiceTotal);
             obj.put("hitDiceCurrent", hitDiceCurrent);
-            obj.put("coins", new JSONObject(coins));
-            obj.put("proficiencies", proficiencies);
-            obj.put("rp", new JSONObject()
-                .put("traits", traits).put("ideals", ideals).put("bonds", bonds).put("flaws", flaws));
-            obj.put("appearance", appearance);
-            obj.put("backstory", backstory);
-            obj.put("spellcastingClass", spellcastingClass);
-            obj.put("spellAbility", spellAbility);
 
-            JSONArray slotsArr = new JSONArray();
-            for (int i = 0; i < 9; i++) {
-                slotsArr.put(new JSONObject().put("max", spellSlotsMax[i]).put("used", spellSlotsUsed[i]));
+            JSONArray dsArr = new JSONArray();
+            JSONArray dfArr = new JSONArray();
+            for (int i = 0; i < 3; i++) {
+                dsArr.put(deathSuccess[i]);
+                dfArr.put(deathFail[i]);
             }
-            obj.put("spellSlots", slotsArr);
+            obj.put("deathSuccess", dsArr);
+            obj.put("deathFail", dfArr);
 
             JSONArray atkArr = new JSONArray();
             for (AttackItem a : attacks) {
@@ -227,11 +548,20 @@ public class CharacterSheet {
             }
             obj.put("attacks", atkArr);
 
+            JSONObject coinObj = new JSONObject();
+            for (Map.Entry<String, Integer> e : coins.entrySet()) coinObj.put(e.getKey(), e.getValue());
+            obj.put("coins", coinObj);
+
             JSONArray eqArr = new JSONArray();
-            for (EquipmentItem e : equipment) {
-                eqArr.put(new JSONObject().put("name", e.name).put("qty", e.qty));
+            for (EquipmentItem eq : equipment) {
+                eqArr.put(new JSONObject().put("name", eq.name).put("qty", eq.qty));
             }
             obj.put("equipment", eqArr);
+
+            obj.put("traits", traits);
+            obj.put("ideals", ideals);
+            obj.put("bonds", bonds);
+            obj.put("flaws", flaws);
 
             JSONArray featArr = new JSONArray();
             for (FeatureItem f : features) {
@@ -239,171 +569,197 @@ public class CharacterSheet {
             }
             obj.put("features", featArr);
 
+            obj.put("appearance", appearance);
+            obj.put("backstory", backstory);
+            obj.put("spellcastingClass", spellcastingClass);
+            obj.put("spellAbility", spellAbility);
+
+            JSONArray usedArr = new JSONArray();
+            JSONArray maxArr = new JSONArray();
+            for (int i = 0; i < 9; i++) {
+                usedArr.put(spellSlotsUsed[i]);
+                maxArr.put(spellSlotsMax[i]);
+            }
+            obj.put("spellSlotsUsed", usedArr);
+            obj.put("spellSlotsMax", maxArr);
+
             JSONArray spArr = new JSONArray();
-            for (SpellItem s : spells) {
+            for (SpellItem sp : spells) {
                 spArr.put(new JSONObject()
-                    .put("level", s.level).put("name", s.name).put("school", s.school).put("notes", s.notes));
+                        .put("level", sp.level)
+                        .put("name", sp.name)
+                        .put("school", sp.school)
+                        .put("notes", sp.notes));
             }
             obj.put("spells", spArr);
-        } catch (JSONException ignored) {
-        }
+        } catch (JSONException ignored) {}
         return obj;
     }
 
     public static CharacterSheet fromJson(JSONObject obj) {
         CharacterSheet c = new CharacterSheet(obj.optString("id", "char_" + System.currentTimeMillis()));
-        c.name = obj.optString("name", "Personnage");
-        c.clazz = obj.optString("class", "Guerrier");
-        c.subclass = obj.optString("subclass", "");
-        c.level = Math.max(1, Math.min(20, obj.optInt("level", 1)));
+        c.name = obj.optString("name", c.name);
+        c.clazz = obj.optString("clazz", c.clazz);
+        c.subclass = obj.optString("subclass", c.subclass);
+        c.level = obj.optInt("level", 1);
+
+        JSONArray clArr = obj.optJSONArray("classLevels");
+        if (clArr != null && clArr.length() > 0) {
+            for (int i = 0; i < clArr.length(); i++) {
+                JSONObject co = clArr.optJSONObject(i);
+                if (co != null) {
+                    c.classLevels.add(new ClassLevelEntry(
+                            co.optString("className", "Classe"),
+                            co.optString("subclassName", ""),
+                            co.optInt("level", 1)
+                    ));
+                }
+            }
+            c.syncSummaryFromClassLevels();
+        } else if (c.clazz != null && !c.clazz.trim().isEmpty()) {
+            c.classLevels.add(new ClassLevelEntry(c.clazz.trim(), c.subclass, c.level));
+        }
+
         c.background = obj.optString("background", "");
         c.playerName = obj.optString("playerName", "");
         c.race = obj.optString("race", "");
         c.alignment = obj.optString("alignment", "");
         c.xp = obj.optString("xp", "0");
         c.inspiration = obj.optBoolean("inspiration", false);
+
+        JSONObject ab = obj.optJSONObject("abilities");
+        if (ab != null) {
+            for (String k : ABILITY_KEYS) c.setAbility(k, ab.optInt(k, 10));
+        }
+        JSONObject sv = obj.optJSONObject("saveProfs");
+        if (sv != null) {
+            for (String k : ABILITY_KEYS) c.saveProfs.put(k, sv.optBoolean(k, false));
+        }
+        JSONObject sk = obj.optJSONObject("skillProfs");
+        if (sk != null) {
+            for (String[] m : SKILLS_META) c.skillProfs.put(m[0], sk.optInt(m[0], 0));
+        }
+
+        c.proficiencies = obj.optString("proficiencies", "");
         c.ac = obj.optInt("ac", 10);
         c.speed = obj.optString("speed", "9 m");
-        c.hitDiceTotal = obj.optString("hitDiceTotal", "1d10");
+        c.hpMax = obj.optInt("hpMax", 10);
+        c.hpCurrent = obj.optInt("hpCurrent", 10);
+        c.hpTemp = obj.optInt("hpTemp", 0);
+        c.hitDiceTotal = obj.optString("hitDiceTotal", "1d8");
         c.hitDiceCurrent = obj.optString("hitDiceCurrent", "1");
-        c.proficiencies = obj.optString("proficiencies", "");
+
+        JSONArray ds = obj.optJSONArray("deathSuccess");
+        JSONArray df = obj.optJSONArray("deathFail");
+        for (int i = 0; i < 3; i++) {
+            c.deathSuccess[i] = ds != null && ds.optBoolean(i, false);
+            c.deathFail[i] = df != null && df.optBoolean(i, false);
+        }
+
+        JSONArray atks = obj.optJSONArray("attacks");
+        if (atks != null) {
+            for (int i = 0; i < atks.length(); i++) {
+                JSONObject a = atks.optJSONObject(i);
+                if (a != null) c.attacks.add(new AttackItem(a.optString("name"), a.optString("bonus"), a.optString("damage")));
+            }
+        }
+
+        JSONObject cn = obj.optJSONObject("coins");
+        if (cn != null) {
+            for (String k : Arrays.asList("cp", "sp", "ep", "gp", "pp")) c.coins.put(k, cn.optInt(k, 0));
+        }
+
+        JSONArray eqs = obj.optJSONArray("equipment");
+        if (eqs != null) {
+            for (int i = 0; i < eqs.length(); i++) {
+                JSONObject e = eqs.optJSONObject(i);
+                if (e != null) c.equipment.add(new EquipmentItem(e.optString("name"), e.optInt("qty", 1)));
+            }
+        }
+
+        c.traits = obj.optString("traits", "");
+        c.ideals = obj.optString("ideals", "");
+        c.bonds = obj.optString("bonds", "");
+        c.flaws = obj.optString("flaws", "");
+
+        JSONArray feats = obj.optJSONArray("features");
+        if (feats != null) {
+            for (int i = 0; i < feats.length(); i++) {
+                JSONObject f = feats.optJSONObject(i);
+                if (f != null) c.features.add(new FeatureItem(f.optString("name"), f.optString("source"), f.optString("desc")));
+            }
+        }
+
         c.appearance = obj.optString("appearance", "");
         c.backstory = obj.optString("backstory", "");
         c.spellcastingClass = obj.optString("spellcastingClass", "");
         c.spellAbility = obj.optString("spellAbility", "none");
 
-        JSONObject hpObj = obj.optJSONObject("hp");
-        if (hpObj != null) {
-            c.hpMax = hpObj.optInt("max", 10);
-            c.hpCurrent = hpObj.optInt("current", 10);
-            c.hpTemp = hpObj.optInt("temp", 0);
+        JSONArray su = obj.optJSONArray("spellSlotsUsed");
+        JSONArray sm = obj.optJSONArray("spellSlotsMax");
+        for (int i = 0; i < 9; i++) {
+            c.spellSlotsUsed[i] = su != null ? su.optInt(i, 0) : 0;
+            c.spellSlotsMax[i] = sm != null ? sm.optInt(i, 0) : 0;
         }
 
-        JSONObject abObj = obj.optJSONObject("abilities");
-        if (abObj != null) {
-            for (String k : ABILITY_KEYS) c.abilities.put(k, abObj.optInt(k, 10));
-        }
-
-        JSONObject spObj = obj.optJSONObject("saveProfs");
-        if (spObj != null) {
-            for (String k : ABILITY_KEYS) c.saveProfs.put(k, spObj.optBoolean(k, false));
-        }
-
-        JSONObject skObj = obj.optJSONObject("skillProfs");
-        if (skObj != null) {
-            for (String[] sk : SKILLS_META) c.skillProfs.put(sk[0], skObj.optInt(sk[0], 0));
-        }
-
-        JSONObject coinsObj = obj.optJSONObject("coins");
-        if (coinsObj != null) {
-            for (String coin : Arrays.asList("cp", "sp", "ep", "gp", "pp")) {
-                c.coins.put(coin, coinsObj.optInt(coin, 0));
-            }
-        }
-
-        JSONObject rpObj = obj.optJSONObject("rp");
-        if (rpObj != null) {
-            c.traits = rpObj.optString("traits", "");
-            c.ideals = rpObj.optString("ideals", "");
-            c.bonds = rpObj.optString("bonds", "");
-            c.flaws = rpObj.optString("flaws", "");
-        }
-
-        JSONArray slotsArr = obj.optJSONArray("spellSlots");
-        if (slotsArr != null) {
-            for (int i = 0; i < Math.min(9, slotsArr.length()); i++) {
-                JSONObject sl = slotsArr.optJSONObject(i);
-                if (sl != null) {
-                    c.spellSlotsMax[i] = sl.optInt("max", 0);
-                    c.spellSlotsUsed[i] = sl.optInt("used", 0);
-                }
-            }
-        }
-
-        JSONArray atkArr = obj.optJSONArray("attacks");
-        if (atkArr != null) {
-            for (int i = 0; i < atkArr.length(); i++) {
-                JSONObject a = atkArr.optJSONObject(i);
-                if (a != null) c.attacks.add(new AttackItem(a.optString("name", ""), a.optString("bonus", "+0"), a.optString("damage", "")));
-            }
-        }
-
-        JSONArray eqArr = obj.optJSONArray("equipment");
-        if (eqArr != null) {
-            for (int i = 0; i < eqArr.length(); i++) {
-                JSONObject e = eqArr.optJSONObject(i);
-                if (e != null) c.equipment.add(new EquipmentItem(e.optString("name", ""), e.optInt("qty", 1)));
-            }
-        }
-
-        JSONArray featArr = obj.optJSONArray("features");
-        if (featArr != null) {
-            for (int i = 0; i < featArr.length(); i++) {
-                JSONObject f = featArr.optJSONObject(i);
-                if (f != null) c.features.add(new FeatureItem(f.optString("name", ""), f.optString("source", ""), f.optString("desc", "")));
-            }
-        }
-
-        JSONArray spellsArr = obj.optJSONArray("spells");
-        if (spellsArr != null) {
-            for (int i = 0; i < spellsArr.length(); i++) {
-                JSONObject s = spellsArr.optJSONObject(i);
-                if (s != null) c.spells.add(new SpellItem(s.optInt("level", 1), s.optString("name", ""), s.optString("school", ""), s.optString("notes", "")));
+        JSONArray sps = obj.optJSONArray("spells");
+        if (sps != null) {
+            for (int i = 0; i < sps.length(); i++) {
+                JSONObject s = sps.optJSONObject(i);
+                if (s != null) c.spells.add(new SpellItem(s.optInt("level", 0), s.optString("name"), s.optString("school"), s.optString("notes")));
             }
         }
         return c;
     }
 
+    /** Réimporté depuis Esy Allah Lekalbar_2.pdf */
     public static CharacterSheet createEsyPreset() {
-        CharacterSheet c = new CharacterSheet("pdf_esy_lekalbar");
+        CharacterSheet c = new CharacterSheet("preset_esy");
         c.name = "Esy Allah Lekalbar";
         c.clazz = "Thanatomancer Artificer";
         c.subclass = "Thanatomancer";
         c.level = 3;
+        c.classLevels.add(new ClassLevelEntry("Thanatomancer Artificer", "Thanatomancer", 3));
         c.background = "Criminel (Tueur à gages)";
+        c.playerName = "";
         c.race = "Lié à l'ombre";
         c.alignment = "Chaotique mauvais";
         c.xp = "882";
-
-        c.abilities.put("str", 8);
-        c.abilities.put("dex", 14);
-        c.abilities.put("con", 16);
-        c.abilities.put("int", 16);
-        c.abilities.put("wis", 12);
-        c.abilities.put("cha", 10);
-
-        c.saveProfs.put("str", false);
-        c.saveProfs.put("dex", false);
+        c.setAbility("str", 8);
+        c.setAbility("dex", 15);
+        c.setAbility("con", 14);
+        c.setAbility("int", 18);
+        c.setAbility("wis", 12);
+        c.setAbility("cha", 10);
         c.saveProfs.put("con", true);
         c.saveProfs.put("int", true);
-        c.saveProfs.put("wis", false);
-        c.saveProfs.put("cha", false);
-
         c.skillProfs.put("arcana", 1);
-        c.skillProfs.put("stealth", 1);
         c.skillProfs.put("investigation", 1);
+        c.skillProfs.put("medicine", 1);
         c.skillProfs.put("nature", 1);
         c.skillProfs.put("religion", 1);
-
+        c.skillProfs.put("sleightOfHand", 1);
+        c.skillProfs.put("stealth", 1);
+        c.proficiencies = "ARMURE: Armures légères, Armures intermédiaires, Boucliers\n"
+                + "ARME: Armes simples\n"
+                + "OUTIL: Alchemist's Supplies, Thieves' Tools, Tinker's Tools\n"
+                + "LANGUE: Commun, Abyssal, Éthérien";
         c.ac = 18;
         c.speed = "9 m";
         c.hpMax = 41;
         c.hpCurrent = 41;
         c.hitDiceTotal = "3d8";
         c.hitDiceCurrent = "3";
-
+        c.attacks.add(new AttackItem("Trait de feu", "+4", "1d10 feu"));
+        c.attacks.add(new AttackItem("Scalpel", "+4", "1d4+2 perforant"));
+        c.attacks.add(new AttackItem("Catapulte", "DC 12", "3d8 contondant"));
+        c.attacks.add(new AttackItem("Arbalète légère", "+4", "1d8+2 perforant"));
+        c.attacks.add(new AttackItem("Dague +1", "+5", "1d4+3 perforant"));
         c.coins.put("cp", 100);
         c.coins.put("sp", 45);
         c.coins.put("ep", 0);
         c.coins.put("gp", 95);
         c.coins.put("pp", 0);
-
-        c.attacks.add(new AttackItem("Trait de feu", "+4", "1d10 feu"));
-        c.attacks.add(new AttackItem("Scalpel", "+4", "1d4+2 perforant"));
-        c.attacks.add(new AttackItem("Catapulte", "DC12", "3d8 contondant"));
-        c.attacks.add(new AttackItem("Arbalète légère", "+4", "1d8+2 perforant"));
-        c.attacks.add(new AttackItem("Dague +1", "+5", "1d4+3"));
-
         c.equipment.add(new EquipmentItem("Sac à dos", 1));
         c.equipment.add(new EquipmentItem("Kit d'empoisonneur", 1));
         c.equipment.add(new EquipmentItem("Thieves' Tools", 1));
@@ -429,87 +785,83 @@ public class CharacterSheet {
         c.equipment.add(new EquipmentItem("Épée courte", 6));
         c.equipment.add(new EquipmentItem("Épée longue", 4));
         c.equipment.add(new EquipmentItem("Dague +1", 1));
-
-        c.proficiencies = "OUTIL: Alchemist's Supplies, Thieves' Tools, Tinker's Tools\nARMURE: Armures légères, Armures intermédiaires, Boucliers\nARME: Simple weapons";
         c.traits = "« Une mort propre exige la même précision qu'une greffe réussie. »";
-        c.ideals = "Pragmatisme. « La morale est un luxe de ceux qui ont encore un cœur qui bat. L'efficacité et le contrat sont les seules vraies lois. »";
-        c.bonds = "Le Maître de l'Ombre. « Je retrouverai ceux qui m'ont transformé. Que ce soit pour les remercier ou pour disséquer leurs créations. »";
-        c.flaws = "Perfectionnisme Macabre. « Je refuse de laisser un corps rare intact sur un champ de bataille s'il contient des composants d'exception, même si cela me ralentit ou choque mes soi-disant alliés. »";
-        c.appearance = "Lié à l'ombre vêtu de vêtements communs sombres avec une capuche et d'une armure d'écailles.";
-        c.backstory = "Thanatomancer Artificer niv. 3. Points Mortis : 2 max (DD 12). Imprégnations : Sac sans fond, Baguette des secrets, Baguette de détection de la magie, Cruche alchimique.";
-
-        c.features.add(new FeatureItem("Voile d'ombre", "Lié à l'ombre", "En lumière faible ou obscurité, action bonus pour devenir invisible jusqu'à attaque, sort ou lumière vive (1/repos long)."));
-        c.features.add(new FeatureItem("Fantôme dans la machine", "Lié à l'ombre", "Maîtrise de la compétence Discrétion."));
-        c.features.add(new FeatureItem("Amélioration mécanique", "Lié à l'ombre", "Robustesse améliorée (+1 PV/niv), Force augmentée (+2 FOR), Mobilité améliorée (+1,50 m, +1 DEX) ou Sens étendus (vision noir 18 m)."));
-        c.features.add(new FeatureItem("Accointances avec la pègre", "Criminel", "Contact fiable servant d'agent de liaison avec un réseau criminel."));
-        c.features.add(new FeatureItem("Wraith's Reflex (1 Mortis, réaction)", "Thanatomancer", "Quand touché au CaC, réaction + 1 Mortis : téléportation 4,50 m sans attaque d'opportunité."));
-        c.features.add(new FeatureItem("Artificiel vivant", "Artificier", "Avantage JDS poison, résistance poison, immunité maladies, pas besoin de manger/boire/respirer, repos long en 4h."));
-        c.features.add(new FeatureItem("Veil Techniques (Mortis)", "Thanatomancer", "Points Mortis : 2 max (+1/niv dès niv. 3), récupérés au repos long, 1/tour, DD 12."));
-        c.features.add(new FeatureItem("Bricolage magique", "Artificier", "Action sur objet TP non magique : lumière, message 6 s, odeur/son 3 m ou effet visuel/texte."));
-        c.features.add(new FeatureItem("Corrupting Essence (1 Mortis)", "Thanatomancer", "+3 dégâts nécrotiques (mod. INT) et +2 dégâts nécrotiques (maîtrise) au coup suivant avant fin du prochain tour."));
-        c.features.add(new FeatureItem("Précision du prédateur", "Trait", "1/tour contre cible surprise ou n'ayant pas agi au round 1 : +mod. DEX + maîtrise dégâts nécrotiques et pas de réactions."));
-
+        c.ideals = "Pragmatisme : « La morale est un luxe de ceux qui ont encore un cœur qui bat. L'efficacité et le contrat sont les seules vraies lois. »";
+        c.bonds = "Le Maître de l'Ombre : « Je retrouverai ceux qui m'ont transformé. Que ce soit pour les remercier ou pour disséquer leurs créations. »";
+        c.flaws = "Perfectionnisme Macabre : « Je refuse de laisser un corps rare intact sur un champ de bataille s'il contient des composants d'exception, même si cela me ralentit ou choque mes soi-disant alliés. »";
+        c.features.add(new FeatureItem("Voile d'ombre", "Lié à l'ombre", "Action bonus en lumière faible/obscurité pour devenir invisible (1/repos long)."));
+        c.features.add(new FeatureItem("Fantôme dans la machine", "Lié à l'ombre", "Maîtrise de Discrétion."));
+        c.features.add(new FeatureItem("Amélioration mécanique", "Lié à l'ombre", "Option raciale choisie (Robustesse, Force, Mobilité ou Sens étendus)."));
+        c.features.add(new FeatureItem("Accointances avec la pègre", "Criminel", "Contact fiable dans le réseau criminel pour messages et informations."));
+        c.features.add(new FeatureItem("Artificiel vivant", "Thanatomancer", "Avantage/résistance poison, immunité maladies, pas de nourriture/eau/respiration, repos long en 4 h."));
+        c.features.add(new FeatureItem("Veil Techniques (Mortis)", "Thanatomancer Niv.3", "Points Mortis (2 + 1/niv. Thanatomancer dès niv.3, DD 12). Corrupting Essence & Wraith's Reflex."));
+        c.features.add(new FeatureItem("Bricolage magique", "Artificier Niv.1", "Propriétés magiques mineures sur objets non magiques TP (max = mod. Int, min. 1)."));
+        c.features.add(new FeatureItem("Imprégnation d'objet", "Artificier Niv.2", "Sac sans fond, Baguette des secrets, Baguette de détection de la magie, Cruche alchimique."));
+        c.features.add(new FeatureItem("Corrupting Essence (1 Mortis)", "Mortis", "+3 dégâts nécrotiques (mod. Int) puis +2 nécrotiques (bonus maîtrise) au coup suivant."));
+        c.features.add(new FeatureItem("Wraith's Reflex (1 Mortis)", "Mortis", "Réaction : se téléporte de 4,50 m sans attaque d'opportunité quand touché au CaC."));
+        c.features.add(new FeatureItem("Précision du prédateur", "Trait / Capacité", "Dégâts nécrotiques bonus (mod. Dex + maîtrise) et pas de réaction sur cible surprise/1er round."));
         c.spellcastingClass = "Thanatomancer Artificer";
         c.spellAbility = "int";
         c.spellSlotsMax[0] = 3;
-        c.spells.add(new SpellItem(0, "Réparation", "Transmutation", "1 min • Contact • VSM • Répare fissure <= 30 cm"));
-        c.spells.add(new SpellItem(0, "Malcorith's Grim Gaze", "Divination", "1 min • VS • JDS Sag DD 12 : pensées + avantage"));
-        c.spells.add(new SpellItem(0, "Trait de feu", "Évocation", "1 action • 36 m • VS • 1d10 feu"));
-        c.spells.add(new SpellItem(0, "Toll the Dead", "Nécromancie", "18 m • VS • JDS Sag DD 12 : 1d8 ou 1d12 nécrotique"));
-        c.spells.add(new SpellItem(0, "Soul Scythe", "Nécromancie", "1 action • 9 m • VS • JDS Cha DD 12 : 1d8 nécrotique, -3 m vitesse"));
-        c.spells.add(new SpellItem(1, "Identification", "Divination", "1 min • Contact • VSM • Propriétés et sorts d'un objet"));
-        c.spells.add(new SpellItem(1, "Catapulte", "Transmutation", "1 action • 60 ft • S • Objet 500 g-2,5 kg sur 27 m : 3d8 contondant"));
-        c.spells.add(new SpellItem(1, "Alarme", "Abjuration", "1 min • 9 m • VSM • 8 h • Alerte mentale 1,5 km ou audible 18 m"));
-        c.spells.add(new SpellItem(1, "Graisse", "Conjuration", "1 action • 60 ft • VSM • 1 min • Carré 3 m terrain difficile + JDS Dex"));
-        c.spells.add(new SpellItem(1, "False Life", "Nécromancie", "1 action • VSM • 1 h • +1d4+4 PV temporaires"));
-        c.spells.add(new SpellItem(1, "Inflict Wounds", "Nécromancie", "1 action • VS • Attaque mêlée (+4) : 3d10 nécrotiques"));
+        c.spellSlotsMax[1] = 3;
+        c.spells.add(new SpellItem(0, "Réparation", "Transmutation", "1 min • Contact • Répare fissure/fêlure ≤ 30 cm"));
+        c.spells.add(new SpellItem(0, "Malcorith's Grim Gaze", "Divination", "1 action • 10 m • JDS Sag DD 12 • Pensées/émotions & avantage"));
+        c.spells.add(new SpellItem(0, "Trait de feu", "Évocation", "1 action • 36 m • Attaque sort • 1d10 feu"));
+        c.spells.add(new SpellItem(0, "Toll the Dead", "Nécromancie", "1 action • 18 m • JDS Sag DD 12 • 1d8 (1d12 si blessé) nécrotique"));
+        c.spells.add(new SpellItem(0, "Soul Scythe", "Nécromancie", "1 action • 9 m • JDS Cha DD 12 • 1d8 nécrotique & -3 m vitesse"));
+        c.spells.add(new SpellItem(1, "Identification", "Divination", "1 min • Contact • Rituel • Propriétés/sorts d'objet ou créature"));
+        c.spells.add(new SpellItem(1, "Catapulte", "Transmutation", "1 action • 27 m • JDS Dex • 3d8 contondant (500 g à 2,5 kg)"));
+        c.spells.add(new SpellItem(1, "Alarme", "Abjuration", "1 min • 9 m • Rituel • Cube 6 m pendant 8 h"));
+        c.spells.add(new SpellItem(1, "Graisse", "Conjuration", "1 action • 18 m • Carré 3 m • JDS Dex ou à terre"));
+        c.spells.add(new SpellItem(1, "False Life", "Nécromancie", "1 action • Perso • 1d4+4 PV temporaires (1 h)"));
+        c.spells.add(new SpellItem(1, "Inflict Wounds", "Nécromancie", "1 action • Contact • Attaque sort • 3d10 nécrotique"));
         return c;
     }
 
+    /** Réimporté depuis test_2.pdf (Zurvek Voidcarve) */
     public static CharacterSheet createZurvekPreset() {
-        CharacterSheet c = new CharacterSheet("pdf_zurvek_voidcarve");
+        CharacterSheet c = new CharacterSheet("preset_zurvek");
         c.name = "Zurvek Voidcarve (copy)";
         c.clazz = "Pugiliste";
+        c.subclass = "Pugiliste";
         c.level = 3;
+        c.classLevels.add(new ClassLevelEntry("Pugiliste", "", 3));
         c.background = "Chasseur de primes urbain";
+        c.playerName = "";
         c.race = "Greffé";
         c.alignment = "Neutre";
         c.xp = "882";
-
-        c.abilities.put("str", 16);
-        c.abilities.put("dex", 12);
-        c.abilities.put("con", 16);
-        c.abilities.put("int", 10);
-        c.abilities.put("wis", 10);
-        c.abilities.put("cha", 8);
-
+        c.setAbility("str", 16);
+        c.setAbility("dex", 13);
+        c.setAbility("con", 16);
+        c.setAbility("int", 10);
+        c.setAbility("wis", 11);
+        c.setAbility("cha", 8);
         c.saveProfs.put("str", true);
-        c.saveProfs.put("dex", false);
         c.saveProfs.put("con", true);
-        c.saveProfs.put("int", false);
-        c.saveProfs.put("wis", false);
-        c.saveProfs.put("cha", false);
-
+        c.skillProfs.put("acrobatics", 1);
         c.skillProfs.put("athletics", 1);
-        c.skillProfs.put("insight", 2);
-
+        c.skillProfs.put("insight", 1);
+        c.skillProfs.put("stealth", 1);
+        c.proficiencies = "ARMURE: Armures légères\n"
+                + "ARME: Arbalète de poing, Armes courantes, Armes improvisées, Fouet\n"
+                + "OUTIL: Cornemuse, Smith's Tools, Trousse de déguisement, Échecs draconiques\n"
+                + "LANGUE: Commun, Orc";
         c.ac = 16;
         c.speed = "9 m";
         c.hpMax = 28;
         c.hpCurrent = 28;
         c.hitDiceTotal = "3d8";
         c.hitDiceCurrent = "3";
-
+        c.attacks.add(new AttackItem("Frappe à main nue", "+5", "1d6+3 contondant"));
+        c.attacks.add(new AttackItem("Queue de scorpion", "+5", "1d4 perforant"));
+        c.attacks.add(new AttackItem("Enchaînement", "+5", "1d6+3 contondant"));
+        c.attacks.add(new AttackItem("Frappe et...", "+5", "1d6+3 contondant"));
         c.coins.put("cp", 100);
         c.coins.put("sp", 94);
         c.coins.put("ep", 44);
         c.coins.put("gp", 47);
         c.coins.put("pp", 0);
-
-        c.attacks.add(new AttackItem("Frappe à main nue", "+5", "1d6+3 contondant"));
-        c.attacks.add(new AttackItem("Queue de scorpion", "+5", "1d4 perforant + poison"));
-        c.attacks.add(new AttackItem("Enchaînement", "+5", "1d6+3 contondant"));
-
         c.equipment.add(new EquipmentItem("Armure de cuir", 1));
         c.equipment.add(new EquipmentItem("Outils de forgeron", 1));
         c.equipment.add(new EquipmentItem("Sac de couchage", 1));
@@ -520,89 +872,83 @@ public class CharacterSheet {
         c.equipment.add(new EquipmentItem("Bandages de combat", 1));
         c.equipment.add(new EquipmentItem("Ration", 10));
         c.equipment.add(new EquipmentItem("Gamelle", 1));
-        c.equipment.add(new EquipmentItem("Corde de chanvres (15 m)", 1));
+        c.equipment.add(new EquipmentItem("Corde de chanvre (15 m)", 1));
         c.equipment.add(new EquipmentItem("Sac à dos", 1));
-        c.equipment.add(new EquipmentItem("Potion de soin", 0));
-
-        c.proficiencies = "OUTIL: Cornemuse, Smith's Tools, Trousse de déguisement, Échecs draconiques\nLANGUE: Commun, Orc\nARMURE: Armures légères\nARME: Arbalète de poing, Armes courantes, Armes improvisées, Fouet";
+        c.equipment.add(new EquipmentItem("Potion de soin", 1));
         c.traits = "« Je résous la plupart de mes problèmes en frappant très fort dessus. Si ça ne marche pas, c'est juste que je n'ai pas frappé assez fort. »";
-        c.ideals = "Loyauté envers la meute. « La vraie force ne se mesure pas à ce que l'on peut détruire, mais à ceux que l'on est capable de garder en vie. »";
-        c.bonds = "Les compagnons d'armes. « Mes alliés sont ma seule vraie famille; je raserais une ville entière si l'un d'eux était en danger. »";
-        c.flaws = "Impulsivité brutale. « La réflexion m'est étrangère: face à un choix, une énigme ou une insulte, mon premier réflexe est toujours la violence. »";
-        c.appearance = "Posture imposante et voûtée vers l'avant, épaules larges massives. Torse nu balaffré de cicatrices, bandages de combat usés serrés autour des mains et poignets, pantalon de toile renforcée.";
-        c.backstory = "Greffé Pugiliste niv. 3, chasseur de primes urbain jovial en paix mais d'une férocité absolue au combat.";
-
-        c.features.add(new FeatureItem("Résilience cousue dans la chair", "Greffé", "Résistance dégâts poison, immunité maladies. Sans armure : CA = 13 + mod. CON (16)."));
-        c.features.add(new FeatureItem("Type de créature (Créature artificielle)", "Greffé", "Considéré également comme Créature artificielle (Construct)."));
-        c.features.add(new FeatureItem("Tête Dure (Iron Chin)", "Pugiliste", "Armure légère ou sans armure, sans bouclier : CA = 12 + mod. CON (15 ; 16 via Résilience)."));
-        c.features.add(new FeatureItem("Reconstruction adaptative", "Greffé", "Remplace un membre par celui d'une créature de même taille jusqu'à fin du repos long."));
-        c.features.add(new FeatureItem("Harmonisation symbiotique", "Greffé", "Détache une greffe magique sans rituel ; max harmonisations réduit de 1 pendant 30 jours."));
-        c.features.add(new FeatureItem("Intention masquée", "Greffé", "Maîtrise kit de déguisement + Tromperie, Intuition, Intimidation ou Persuasion."));
-        c.features.add(new FeatureItem("Origines disparates", "Greffé", "Queue de scorpion (action bonus, 1,5 m) : 1d4 perforant + JDS CON ou 1d4 poison (mod. FOR/repos long)."));
-        c.features.add(new FeatureItem("Pugilat", "Pugiliste", "Frappes à mains nues / armes de pugiliste : 1d6+3 contondant + frappe/lutte en action bonus."));
-        c.features.add(new FeatureItem("Connexion", "Historique", "Contact dans toute ville visitée pour obtenir des informations."));
-        c.features.add(new FeatureItem("Connaissance des rue", "Pugiliste (Niv. 2)", "Faire la fête/boxer compte comme activité légère ; après 8h de fête, impossible de se perdre en ville."));
-        c.features.add(new FeatureItem("Amoché mais debout", "Pugiliste", "Sous la moitié des PV max : PV temp = niveau + mod. CON et récupère tous les points Cran (1/repos court ou long)."));
+        c.ideals = "Loyauté envers la meute : « La vraie force ne se mesure pas à ce que l'on peut détruire, mais à ceux que l'on est capable de garder en vie. »";
+        c.bonds = "Les compagnons d'armes : « Mes alliés sont ma seule vraie famille ; je raserais une ville entière si l'un d'eux était en danger. »";
+        c.flaws = "Impulsivité brutale : « La réflexion m'est étrangère : face à un choix, une énigme ou une insulte, mon premier réflexe est toujours la violence. »";
+        c.features.add(new FeatureItem("Résilience cousue dans la chair", "Greffé", "Résistance poison, immunité maladies, CA sans armure 13 + CON (bouclier autorisé)."));
+        c.features.add(new FeatureItem("Type de créature (Créature artificielle)", "Greffé", "Considéré comme Créature artificielle (Construct) pour les effets ciblés."));
+        c.features.add(new FeatureItem("Tête Dure (Iron Chin)", "Pugiliste", "Armure légère ou sans armure sans bouclier : CA de classe 12 + CON (15 ; ou 16 avec greffe)."));
+        c.features.add(new FeatureItem("Reconstruction adaptative", "Greffé", "Remplace un membre par celui d'une créature de même taille (1/repos long)."));
+        c.features.add(new FeatureItem("Harmonisation symbiotique", "Greffé", "Détache une greffe magique sans rituel (-1 limite d'harmonisation pendant 30 jours)."));
+        c.features.add(new FeatureItem("Intention masquée", "Pugiliste", "Maîtrise du kit de déguisement + Tromperie, Intuition, Intimidation ou Persuasion."));
+        c.features.add(new FeatureItem("Origines disparates — Queue de scorpion", "Pugiliste", "Action bonus 1,5 m : 1d4 perforant + JDS Con ou 1d4 poison (utilisations = mod. For / repos long)."));
+        c.features.add(new FeatureItem("Pugilat", "Pugiliste", "Mains nues & armes de pugiliste : 1d6+3 contondant + frappe/lutte en action bonus."));
+        c.features.add(new FeatureItem("Connexion", "Chasseur de primes", "Contact fiable dans le milieu social des proies (pègre, rue ou haute société)."));
+        c.features.add(new FeatureItem("Connaissance des rues", "Pugiliste Niv.2", "Repos léger via fête/entraînement ; après 8 h de fête en ville, connaît tous les lieux publics."));
+        c.features.add(new FeatureItem("Amoché mais debout", "Pugiliste Niv.3", "Si PV < moitié max : PV temp. = niveau pugiliste + mod. CON et récupère points Cran (1/repos court/long)."));
+        c.appearance = "Posture imposante et voûtée vers l'avant, épaules larges, torse nu cicatrisé, bandages de combat aux mains/poignets.";
+        c.spellcastingClass = "";
+        c.spellAbility = "none";
         return c;
     }
 
+    /** Réimporté depuis Maelor_fiche_perso_2.pdf */
     public static CharacterSheet createMaelorPreset() {
-        CharacterSheet c = new CharacterSheet("pdf_maelor_relique");
+        CharacterSheet c = new CharacterSheet("preset_maelor");
         c.name = "Maelor";
-        c.clazz = "Domaine de la Relique vivante";
+        c.clazz = "Clerc";
         c.subclass = "Domaine de la Relique vivante";
-        c.level = 3;
+        c.level = 1;
+        c.classLevels.add(new ClassLevelEntry("Clerc", "Domaine de la Relique vivante", 1));
         c.background = "Sage (Bibliothécaire)";
+        c.playerName = "";
         c.race = "Éthérien Lumineux";
         c.alignment = "Loyal bon";
         c.xp = "882";
-
-        c.abilities.put("str", 8);
-        c.abilities.put("dex", 8);
-        c.abilities.put("con", 14);
-        c.abilities.put("int", 14);
-        c.abilities.put("wis", 16);
-        c.abilities.put("cha", 14);
-
-        c.saveProfs.put("str", false);
-        c.saveProfs.put("dex", false);
+        c.setAbility("str", 8);
+        c.setAbility("dex", 15);
+        c.setAbility("con", 14);
+        c.setAbility("int", 15);
+        c.setAbility("wis", 16);
+        c.setAbility("cha", 10);
         c.saveProfs.put("con", true);
-        c.saveProfs.put("int", false);
         c.saveProfs.put("wis", true);
         c.saveProfs.put("cha", true);
-
         c.skillProfs.put("arcana", 1);
         c.skillProfs.put("history", 1);
         c.skillProfs.put("insight", 1);
         c.skillProfs.put("medicine", 1);
-        c.skillProfs.put("perception", 1);
         c.skillProfs.put("religion", 1);
-
+        c.proficiencies = "ARMURE: Armures légères, Armures intermédiaires, Boucliers\n"
+                + "ARME: Armes courantes\n"
+                + "OUTIL: Matériel de calligraphe, Outils de potier\n"
+                + "LANGUE: Commun, Draconique, Elfique, Sylvestre";
         c.ac = 15;
         c.speed = "9 m";
         c.hpMax = 20;
         c.hpCurrent = 20;
-        c.hitDiceTotal = "3d8";
-        c.hitDiceCurrent = "3";
-
+        c.hitDiceTotal = "1d8";
+        c.hitDiceCurrent = "1";
+        c.attacks.add(new AttackItem("Blessure", "+5", "3d10 nécrotique"));
+        c.attacks.add(new AttackItem("Flamme sacrée", "DC 13", "1d8 radiant"));
+        c.attacks.add(new AttackItem("Soins", "—", "1d8+3 soins"));
+        c.attacks.add(new AttackItem("Trait de décomposition", "DC 13", "1d8 nécrotique"));
+        c.attacks.add(new AttackItem("Éclair traçant", "+5", "4d6 radiant"));
+        c.attacks.add(new AttackItem("Flamme lugubre", "+5", "2d8 nécrotique"));
+        c.attacks.add(new AttackItem("Prayer of Healing", "—", "2d8+3 soins"));
+        c.attacks.add(new AttackItem("Mot de guérison", "—", "1d4+3 soins"));
+        c.attacks.add(new AttackItem("Masse d'armes", "+3", "1d6+1 contondant"));
+        c.attacks.add(new AttackItem("Dague", "+3", "1d4+1 perforant"));
+        c.attacks.add(new AttackItem("Arbalète légère", "+3", "1d8+1 perforant"));
         c.coins.put("cp", 100);
         c.coins.put("sp", 44);
         c.coins.put("ep", 37);
         c.coins.put("gp", 13);
         c.coins.put("pp", 0);
-
-        c.attacks.add(new AttackItem("Blessure", "+5", "3d10 nécrotique"));
-        c.attacks.add(new AttackItem("Flamme sacrée", "DC13", "1d8 radiant"));
-        c.attacks.add(new AttackItem("Trait de décomposition", "DC13", "1d8 nécrotique"));
-        c.attacks.add(new AttackItem("Soins", "+5", "1d8+3 soins"));
-        c.attacks.add(new AttackItem("Éclair traçant", "+5", "4d6 radiant"));
-        c.attacks.add(new AttackItem("Flamme lugubre", "+5", "2d8 nécrotique"));
-        c.attacks.add(new AttackItem("Prayer of Healing", "+5", "2d8+3 Healing"));
-        c.attacks.add(new AttackItem("Mot de guérison", "+5", "1d4+3 soins"));
-        c.attacks.add(new AttackItem("Masse d'armes", "+3", "1d6+1 contondant"));
-        c.attacks.add(new AttackItem("Dague", "+3", "1d4+1 perforant"));
-        c.attacks.add(new AttackItem("Arbalète légère", "+3", "1d8+1"));
-
         c.equipment.add(new EquipmentItem("Petit couteau", 1));
         c.equipment.add(new EquipmentItem("Boîte d'allume-feu", 1));
         c.equipment.add(new EquipmentItem("Dague", 1));
@@ -627,55 +973,51 @@ public class CharacterSheet {
         c.equipment.add(new EquipmentItem("Bougie", 10));
         c.equipment.add(new EquipmentItem("Masse d'armes", 1));
         c.equipment.add(new EquipmentItem("Arbalète légère", 1));
-
-        c.proficiencies = "OUTIL: Matériel de calligraphe, Outils de potier\nLANGUE: Commun, Draconique, Elfique, Sylvestre\nARMURE: Armures intermédiaires, Armures légères, Boucliers\nARME: Armes courantes";
-        c.traits = "J'ai lu tous les livres des plus grandes bibliothèques du monde, ou du moins je me vante de l'avoir fait. Je suis habitué à aider ceux qui ne sont pas aussi intelligents que moi, et j'explique patiemment tout et n'importe quoi aux autres.";
-        c.ideals = "Beauté. Ce qui est beau nous montre au-delà de cela ce qui est vrai (Bon).";
+        c.traits = "J'ai lu tous les livres des plus grandes bibliothèques du monde (du moins je me vante de l'avoir fait) et j'explique patiemment aux autres.";
+        c.ideals = "Beauté : Ce qui est beau nous montre au-delà de cela ce qui est vrai (Bon).";
         c.bonds = "J'ai cherché toute ma vie la réponse à une question.";
-        c.flaws = "La plupart des gens crient et courent quand ils voient un démon. Moi je m'arrête et je prends des notes sur son anatomie.";
-        c.appearance = "Éthérien Lumineux en armure d'écailles et habits de cérémonie, portant symbole sacré et encensoir.";
-        c.backstory = "Sage bibliothécaire du Domaine de la Relique vivante (niv. 3), cherchant la réponse à une question posée par un collègue défunt.";
-
-        c.features.add(new FeatureItem("Vision dans le noir", "Éthérien Lumineux", "Vision dans le noir à 36 m (nuances de gris)."));
-        c.features.add(new FeatureItem("Ouïe éthérée", "Éthérien Lumineux", "Entend ce qui se passe sur le plan Éthéré dans un rayon de 9 m."));
-        c.features.add(new FeatureItem("Résilience lunaire", "Éthérien Lumineux", "Maîtrise Arcanes et avantage JDS contre l'état charmé."));
-        c.features.add(new FeatureItem("Rayonnement lunaire", "Éthérien Lumineux (Niv. 3)", "Lance rayon de lune (Cha) 1/repos long ou via emplacement de sort."));
-        c.features.add(new FeatureItem("Réapprovisionnement divin", "Domaine", "Action bonus + Conduit divin : récupère un emplacement de sort <= moitié bonus maîtrise arrondi sup. (1/repos long)."));
+        c.flaws = "La plupart des gens crient et courent quand ils voient un démon ; moi je m'arrête et je prends des notes sur son anatomie.";
+        c.features.add(new FeatureItem("Vision dans le noir", "Éthérien Lumineux", "Vision dans le noir sur 36 m (nuances de gris dans le noir)."));
+        c.features.add(new FeatureItem("Sorts du domaine de la Relique vivante", "Domaine", "Sorts de domaine ajoutés selon les niveaux de clerc."));
+        c.features.add(new FeatureItem("Ouïe éthérée", "Éthérien Lumineux", "Entend le plan Éthéré dans un rayon de 9 m."));
+        c.features.add(new FeatureItem("Résilience lunaire", "Éthérien Lumineux", "Maîtrise Arcanes et avantage aux JDS contre l'état charmé."));
+        c.features.add(new FeatureItem("Rayonnement lunaire", "Éthérien Lumineux", "Dès le niv. 3 : lance rayon de lune (carac. Cha) 1/repos long ou via emplacement."));
+        c.features.add(new FeatureItem("Réapprovisionnement divin", "Conduit divin", "Action bonus + symbole sacré pour récupérer un emplacement de sort (niv. ≤ moitié maîtrise arrondi sup.)."));
         c.features.add(new FeatureItem("Héritage sacré", "Domaine", "Maîtrise JDS Constitution + 2 outils d'artisan."));
-        c.features.add(new FeatureItem("Conduit divin : vague de pureté", "Domaine", "Purge jusqu'à 3 créatures à <= 9 m d'un état (aveuglé, assourdi, paralysé, pétrifié, empoisonné, charmé), maladie ou malédiction."));
-        c.features.add(new FeatureItem("Affinité avec l'énergie négative", "Domaine", "Avantage JDS contre les effets de vieillissement."));
-        c.features.add(new FeatureItem("Conduit divin : renvoi des morts-vivants", "Clerc", "Action + symbole sacré à <= 9 m : JDS Sag ou mort-vivant renvoyé 1 min."));
-        c.features.add(new FeatureItem("Chercheur", "Sage", "Sait où et auprès de qui trouver une information ou un savoir."));
-        c.features.add(new FeatureItem("Conduit divin", "Clerc (Niv. 2)", "Récupéré sur repos court ou long ; DD égal au DD de sorts."));
-        c.features.add(new FeatureItem("Rituel", "Clerc", "Peut lancer en rituel tout sort de clerc préparé portant la mention rituel."));
-        c.features.add(new FeatureItem("Incarnation divine", "Domaine", "Corps comme symbole sacré/focaliseur et avantage Persuasion avec les dévots."));
-        c.features.add(new FeatureItem("Incorporel", "Éthérien Lumineux", "Action : incorporel jusqu'à la fin du tour (1/repos long)."));
-
+        c.features.add(new FeatureItem("Conduit divin : vague de pureté", "Conduit divin", "Action + symbole sacré : purge jusqu'à 3 créatures à 9 m (états, maladie, malédiction)."));
+        c.features.add(new FeatureItem("Affinité avec l'énergie négative", "Domaine", "Avantage aux JDS contre les effets de vieillissement."));
+        c.features.add(new FeatureItem("Conduit divin : renvoi des morts-vivants", "Conduit divin", "Action + symbole sacré : JDS Sagesse des morts-vivants à 9 m pendant 1 min."));
+        c.features.add(new FeatureItem("Chercheur", "Sage", "Sait où et auprès de qui trouver les informations ou ouvrages recherchés."));
+        c.features.add(new FeatureItem("Conduit divin", "Clerc", "Canalise l'énergie divine (DD = DD des sorts de clerc) ; se recharge au repos court ou long."));
+        c.features.add(new FeatureItem("Rituel", "Clerc", "Lance les sorts de clerc préparés portant l'étiquette rituel."));
+        c.features.add(new FeatureItem("Incarnation divine", "Domaine", "Corps comme symbole sacré/focaliseur, marques divines, avantage Persuasion avec les dévots."));
+        c.features.add(new FeatureItem("Incorporel", "Éthérien Lumineux", "Action : devient incorporel jusqu'à la fin du tour (1/repos long)."));
         c.spellcastingClass = "Clerc";
         c.spellAbility = "wis";
-        c.spellSlotsMax[0] = 4;
-        c.spellSlotsMax[1] = 2;
-        c.spells.add(new SpellItem(0, "Thaumaturgie", "Transmutation", "Action • 9 m • V • 1 min (3 effets max)"));
-        c.spells.add(new SpellItem(0, "Flamme sacrée", "Évocation", "Action • 18 m • VS • JDS Dex : 1d8 radiant (ignore abris)"));
-        c.spells.add(new SpellItem(0, "Assistance", "Divination", "1 action • Contact • VS • Conc. 1 min • +1d4 test carac."));
-        c.spells.add(new SpellItem(1, "Bénédiction", "Enchantement", "Action • 9 m • VSM • Conc. 1 min • 3 créatures : +1d4 attaques/JDS"));
-        c.spells.add(new SpellItem(1, "Mot de guérison", "Évocation", "Bonus • 18 m • V • 1d4 + mod. soins"));
-        c.spells.add(new SpellItem(1, "Flamme lugubre", "Nécromancie", "1 action • 9 m • VS • 2d8 + mod. nécrotique (ou soin mort-vivant)"));
-        c.spells.add(new SpellItem(1, "Fléau", "Enchantement", "Action • 9 m • VSM • Conc. 1 min • JDS Cha : -1d4 attaques/JDS"));
-        c.spells.add(new SpellItem(1, "Soins", "Évocation", "Action • Contact • VS • 1d8 + mod. soins"));
-        c.spells.add(new SpellItem(1, "Cérémonie", "Abjuration", "1 h • Contact • VSM • Rites religieux"));
-        c.spells.add(new SpellItem(1, "Sanctuaire", "Abjuration", "Bonus • 9 m • VSM • 1 min • JDS Sag pour cibler"));
-        c.spells.add(new SpellItem(1, "Purify Food and Drink", "Transmutation", "Action • 10 ft • VS • Purifie nourriture et boisson"));
-        c.spells.add(new SpellItem(1, "Bouclier de la foi", "Abjuration", "Bonus • 18 m • VSM • Conc. 10 min • +2 CA"));
-        c.spells.add(new SpellItem(1, "Trait de décomposition", "Évocation", "1 action • 36 m • VSM • Conc. 1 min • 1d8 + 1d4/tour nécrotique"));
-        c.spells.add(new SpellItem(1, "Detect Evil and Good", "Divination", "1 action • Self • VS • Conc. 10 min • Détection à 30 ft"));
-        c.spells.add(new SpellItem(1, "Détection de la magie", "Divination", "1 action • Perso • VS • Conc. 10 min • Détecte magie 9 m"));
-        c.spells.add(new SpellItem(1, "Blessure", "Nécromancie", "Action • Contact • VS • Attaque mêlée sort : 3d10 nécrotique"));
-        c.spells.add(new SpellItem(1, "Éclair traçant", "Évocation", "1 action • 120 ft • VS • 4d6 radiant + avantage prochaine attaque"));
-        c.spells.add(new SpellItem(2, "Calm Emotions", "Enchantement", "Action • 60 ft • VS • Conc. 1 min • JDS Cha (sphère 20 ft)"));
-        c.spells.add(new SpellItem(2, "Silence", "Illusion", "1 action • 120 ft • VS • Conc. 10 min • Sphère 20 ft silencieuse"));
-        c.spells.add(new SpellItem(2, "Hold Person", "Enchantement", "1 action • 60 ft • VSM • Conc. 1 min • JDS Sag : paralysie"));
-        c.spells.add(new SpellItem(2, "Prayer of Healing", "Évocation", "10 min • 30 ft • V • Jusqu'à 6 créatures : 2d8 + mod. soins"));
+        c.spellSlotsMax[0] = 3;
+        c.spellSlotsMax[1] = 5;
+        c.spellSlotsMax[2] = 2;
+        c.spells.add(new SpellItem(0, "Thaumaturgie", "Transmutation", "1 action • 9 m • V • Jusqu'à 1 min"));
+        c.spells.add(new SpellItem(0, "Flamme sacrée", "Évocation", "1 action • 18 m • VS • JDS Dex • 1d8 radiant"));
+        c.spells.add(new SpellItem(0, "Assistance", "Divination", "1 action • Contact • VS • Concentration • +1d4 test carac."));
+        c.spells.add(new SpellItem(1, "Bénédiction", "Enchantement", "1 action • 9 m • VSM • Concentration • +1d4 attaques/JDS"));
+        c.spells.add(new SpellItem(1, "Mot de guérison", "Évocation", "Action bonus • 18 m • V • 1d4 + mod. soins"));
+        c.spells.add(new SpellItem(1, "Flamme lugubre", "Nécromancie", "1 action • 9 m • VS • 2d8+mod nécrotique (soigne mort-vivant consentant 1d8+mod)"));
+        c.spells.add(new SpellItem(1, "Fléau", "Enchantement", "1 action • 9 m • VSM • Concentration • JDS Cha • -1d4 attaques/JDS"));
+        c.spells.add(new SpellItem(1, "Soins", "Évocation", "1 action • Contact • VS • 1d8 + mod. soins"));
+        c.spells.add(new SpellItem(1, "Cérémonie", "Abjuration", "1 heure • Contact • VSM • Rites religieux"));
+        c.spells.add(new SpellItem(1, "Sanctuaire", "Abjuration", "Action bonus • 9 m • VSM • 1 min • JDS Sag pour attaquer/cibler"));
+        c.spells.add(new SpellItem(1, "Purify Food and Drink", "Transmutation", "1 action • 10 ft • VS • Sphère 5 ft nourriture/boisson"));
+        c.spells.add(new SpellItem(1, "Bouclier de la foi", "Abjuration", "Action bonus • 18 m • VSM • Concentration • +2 CA"));
+        c.spells.add(new SpellItem(1, "Trait de décomposition", "Évocation", "1 action • 36 m • VSM • Concentration • 1d8 + 1d4/tour nécrotique"));
+        c.spells.add(new SpellItem(1, "Detect Evil and Good", "Divination", "1 action • Perso • VS • Concentration • 30 ft"));
+        c.spells.add(new SpellItem(1, "Détection de la magie", "Divination", "1 action • Perso • VS • Concentration • 9 m • Rituel"));
+        c.spells.add(new SpellItem(1, "Blessure", "Nécromancie", "1 action • Contact • VS • Attaque sort • 3d10 nécrotique"));
+        c.spells.add(new SpellItem(1, "Éclair traçant", "Évocation", "1 action • 120 ft • VS • Attaque sort • 4d6 radiant + avantage prochain coup"));
+        c.spells.add(new SpellItem(2, "Calm Emotions", "Enchantement", "1 action • 60 ft • VS • Concentration • Sphère 20 ft • JDS Cha"));
+        c.spells.add(new SpellItem(2, "Silence", "Illusion", "1 action • 120 ft • VS • Concentration • Sphère 20 ft (10 min)"));
+        c.spells.add(new SpellItem(2, "Hold Person", "Enchantement", "1 action • 60 ft • VSM • Concentration • JDS Sag • Paralysé"));
+        c.spells.add(new SpellItem(2, "Prayer of Healing", "Évocation", "10 min • 30 ft • V • 2d8 + mod. soins jusqu'à 6 créatures"));
         return c;
     }
 }
