@@ -77,16 +77,17 @@ public final class OnlineCompendiumSync {
     );
 
     private static final List<RemoteSpell> FALLBACK_SPELLS = Arrays.asList(
-            new RemoteSpell("Trait de feu", 0, "Évocation", "1 action • 36 m • 1d10 feu", Arrays.asList("Magicien", "Ensorceleur", "Thanatomancer Artificer")),
+            new RemoteSpell("Trait de feu", 0, "Évocation", "1 action • 36 m • 1d10 feu", Arrays.asList("Magicien", "Ensorceleur", "Thanatomancer Artificer", "Artificier", "Thanatomancien")),
             new RemoteSpell("Flamme sacrée", 0, "Évocation", "1 action • 18 m • JDS Dex • 1d8 radiant", Arrays.asList("Clerc", "Domaine de la Relique vivante")),
             new RemoteSpell("Assistance", 0, "Divination", "1 action • Contact • +1d4 test carac.", Arrays.asList("Clerc", "Druide", "Barde", "Domaine de la Relique vivante")),
-            new RemoteSpell("Réparation", 0, "Transmutation", "1 min • Contact • Répare objet", Arrays.asList("Magicien", "Clerc", "Druide", "Barde", "Thanatomancer Artificer")),
+            new RemoteSpell("Réparation", 0, "Transmutation", "1 min • Contact • Répare objet", Arrays.asList("Magicien", "Clerc", "Druide", "Barde", "Thanatomancer Artificer", "Artificier", "Thanatomancien")),
             new RemoteSpell("Bénédiction", 1, "Enchantement", "1 action • 9 m • +1d4 attaques/JDS", Arrays.asList("Clerc", "Paladin", "Domaine de la Relique vivante")),
             new RemoteSpell("Mot de guérison", 1, "Évocation", "Action bonus • 18 m • 1d4 + mod. soins", Arrays.asList("Clerc", "Druide", "Barde", "Domaine de la Relique vivante")),
             new RemoteSpell("Soins", 1, "Évocation", "1 action • Contact • 1d8 + mod. soins", Arrays.asList("Clerc", "Druide", "Barde", "Paladin", "Rôdeur", "Domaine de la Relique vivante")),
             new RemoteSpell("Bouclier", 1, "Abjuration", "Réaction • +5 CA jusqu'au prochain tour", Arrays.asList("Magicien", "Ensorceleur")),
             new RemoteSpell("Projectile magique", 1, "Évocation", "1 action • 36 m • 3 × (1d4+1) force", Arrays.asList("Magicien", "Ensorceleur")),
-            new RemoteSpell("Catapulte", 1, "Transmutation", "1 action • 27 m • 3d8 contondant", Arrays.asList("Magicien", "Ensorceleur", "Thanatomancer Artificer")),
+            new RemoteSpell("Catapulte", 1, "Transmutation", "1 action • 27 m • 3d8 contondant", Arrays.asList("Magicien", "Ensorceleur", "Thanatomancer Artificer", "Artificier", "Thanatomancien")),
+            new RemoteSpell("Simulacre de vie", 1, "Nécromancie", "1 action • Perso • 1d4+4 PV temp.", Arrays.asList("Magicien", "Ensorceleur", "Thanatomancer Artificer", "Thanatomancien")),
             new RemoteSpell("Invisibilité", 2, "Illusion", "1 action • Contact • Cible invisible", Arrays.asList("Magicien", "Ensorceleur", "Barde")),
             new RemoteSpell("Fracassement", 2, "Évocation", "1 action • 18 m • 3d8 tonnerre", Arrays.asList("Magicien", "Ensorceleur", "Barde", "Occultiste")),
             new RemoteSpell("Boule de feu", 3, "Évocation", "1 action • 45 m • Rayon 6 m • 8d6 feu", Arrays.asList("Magicien", "Ensorceleur"))
@@ -263,8 +264,10 @@ public final class OnlineCompendiumSync {
     private static List<String> expandClassAliases(String lowerClass) {
         Set<String> set = new LinkedHashSet<>();
         set.add(lowerClass);
-        if (lowerClass.contains("artificer") || lowerClass.contains("artificier")) {
+        if (lowerClass.contains("artificer") || lowerClass.contains("artificier") || lowerClass.contains("thanatom")) {
             set.add("artificer");
+            set.add("artificier");
+            set.add("thanatomancien");
             set.add("wizard");
             set.add("magicien");
         }

@@ -46,7 +46,10 @@ public class LevelUpDialog {
     private final List<SelectableFeature> selectableFeatures = new ArrayList<>();
 
     private int rolledHpValue = -1;
+    private TextView tvClassLevelBadge;
+    private TextView tvMulticlassWarning;
     private TextView tvHpPreview;
+    private LinearLayout asiBoxContainer;
     private LinearLayout featuresChoicesContainer;
     private Spinner spinnerClass;
     private Spinner spinnerSubclass;
@@ -74,22 +77,23 @@ public class LevelUpDialog {
     }
 
     public void show() {
-        if (sheet.level >= 20) {
-            Toast.makeText(context, "Ce personnage est déjà au niveau maximum (20) !", Toast.LENGTH_SHORT).show();
+        int currentTotal = sheet.getTotalLevel();
+        if (currentTotal >= 20) {
+            Toast.makeText(context, "Niveau total maximum (20/20) déjà atteint !", Toast.LENGTH_SHORT).show();
             return;
         }
 
-        final int nextLevel = sheet.level + 1;
+        final int totalNextLevel = currentTotal + 1;
         int currentXp = 0;
         try {
             currentXp = Integer.parseInt(sheet.xp.replaceAll("\\D", ""));
         } catch (NumberFormatException ignored) {}
-        int xpNeeded = CharacterSheet.XP_TABLE[nextLevel];
+        int xpNeeded = CharacterSheet.XP_TABLE[totalNextLevel];
 
         if (currentXp < xpNeeded) {
             Toast.makeText(
                     context,
-                    "XP insuffisant (" + currentXp + " / " + xpNeeded + " XP) pour passer niveau " + nextLevel + ".",
+                    "XP insuffisant (" + currentXp + " / " + xpNeeded + " XP) pour passer au niveau global " + totalNextLevel + "/20.",
                     Toast.LENGTH_LONG
             ).show();
             return;
@@ -107,67 +111,81 @@ public class LevelUpDialog {
         scroll.addView(root);
 
         TextView title = new TextView(context);
-        title.setText("⬆️ MONTÉE DE NIVEAU : NIV. " + sheet.level + " → NIV. " + nextLevel);
+        title.setText("⬆️ MONTÉE DE NIVEAU GLOBAL : " + currentTotal + " → " + totalNextLevel + " / 20");
         title.setTypeface(Typeface.SERIF, Typeface.BOLD);
-        title.setTextSize(16f);
+        title.setTextSize(15.5f);
         title.setTextColor(R20UiFactory.COLOR_R20_RED);
         root.addView(title);
 
+        StringBuilder repartition = new StringBuilder();
+        if (!sheet.classLevels.isEmpty()) {
+            for (int i = 0; i < sheet.classLevels.size(); i++) {
+                if (i > 0) repartition.append(" / ");
+                repartition.append(sheet.classLevels.get(i).formatDisplay());
+            }
+        } else {
+            repartition.append(sheet.clazz).append(" ").append(currentTotal);
+        }
+
         TextView sub = new TextView(context);
-        sub.setText(sheet.name + " • Bonus de maîtrise : "
-                + CharacterSheet.formatSigned(CharacterSheet.getProficiencyBonus(nextLevel)));
-        sub.setTextSize(12f);
+        sub.setText("Actuel : " + repartition + " • Maîtrise globale : "
+                + CharacterSheet.formatSigned(CharacterSheet.getProficiencyBonus(totalNextLevel)));
+        sub.setTextSize(11.5f);
         sub.setTypeface(null, Typeface.BOLD);
         sub.setTextColor(R20UiFactory.COLOR_MUTED);
         sub.setPadding(0, R20UiFactory.dp(context, 2), 0, R20UiFactory.dp(context, 10));
         root.addView(sub);
 
-        // 1. Classe & sous-classe
+        // 1. Choix de la classe ou spécialisation
         LinearLayout classBox = R20UiFactory.createR20Box(context);
         TextView lblClass = new TextView(context);
-        lblClass.setText("1. CLASSE & SOUS-CLASSE D&D 5e");
+        lblClass.setText("1. CLASSE OU SPÉCIALISATION (+1 NIVEAU DE CLASSE)");
         lblClass.setTextSize(10.5f);
         lblClass.setTypeface(null, Typeface.BOLD);
         lblClass.setTextColor(R20UiFactory.COLOR_INK);
         classBox.addView(lblClass);
 
         List<String> classNames = new ArrayList<>();
-        if (compendiumBundle != null && !compendiumBundle.classNames.isEmpty()) {
-            classNames.addAll(compendiumBundle.classNames);
-        } else {
-            classNames.addAll(Dnd5eCompendium.getAllClassNames());
-        }
-        if (sheet.clazz != null && !sheet.clazz.trim().isEmpty()) {
-            boolean exists = false;
-            for (String existing : classNames) {
-                if (existing.equalsIgnoreCase(sheet.clazz.trim())) {
-                    exists = true;
-                    break;
-                }
+        for (CharacterSheet.ClassLevelEntry entry : sheet.classLevels) {
+            if (!classNames.contains(entry.className)) {
+                classNames.add(entry.className);
             }
-            if (!exists) classNames.add(0, sheet.clazz.trim());
+        }
+        if (compendiumBundle != null && !compendiumBundle.classNames.isEmpty()) {
+            for (String cn : compendiumBundle.classNames) {
+                if (!classNames.contains(cn)) classNames.add(cn);
+            }
+        } else {
+            for (String cn : Dnd5eCompendium.getAllClassNames()) {
+                if (!classNames.contains(cn)) classNames.add(cn);
+            }
         }
 
         spinnerClass = new Spinner(context);
         spinnerClass.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, classNames));
-        int initialClassIdx = 0;
-        for (int i = 0; i < classNames.size(); i++) {
-            if (classNames.get(i).equalsIgnoreCase(sheet.clazz)) {
-                initialClassIdx = i;
-                break;
-            }
-        }
-        spinnerClass.setSelection(initialClassIdx);
         classBox.addView(spinnerClass);
+
+        tvClassLevelBadge = new TextView(context);
+        tvClassLevelBadge.setTextSize(11.5f);
+        tvClassLevelBadge.setTypeface(null, Typeface.BOLD);
+        tvClassLevelBadge.setTextColor(R20UiFactory.COLOR_R20_RED);
+        tvClassLevelBadge.setPadding(0, R20UiFactory.dp(context, 2), 0, R20UiFactory.dp(context, 2));
+        classBox.addView(tvClassLevelBadge);
+
+        tvMulticlassWarning = new TextView(context);
+        tvMulticlassWarning.setTextSize(11f);
+        tvMulticlassWarning.setTextColor(0xFFB45309);
+        tvMulticlassWarning.setPadding(0, 0, 0, R20UiFactory.dp(context, 4));
+        classBox.addView(tvMulticlassWarning);
 
         spinnerSubclass = new Spinner(context);
         classBox.addView(spinnerSubclass);
 
         cbApplyClassProficiencies = new CheckBox(context);
-        cbApplyClassProficiencies.setText("Appliquer les sauvegardes & caractéristique d'incantation de la classe");
+        cbApplyClassProficiencies.setText("Appliquer maîtrises multiclasse / carac. d'incantation de cette classe");
         cbApplyClassProficiencies.setTextSize(11.5f);
         cbApplyClassProficiencies.setTextColor(R20UiFactory.COLOR_INK);
-        cbApplyClassProficiencies.setChecked(false);
+        cbApplyClassProficiencies.setChecked(true);
         classBox.addView(cbApplyClassProficiencies);
 
         root.addView(classBox);
@@ -216,44 +234,41 @@ public class LevelUpDialog {
             rbRoll.setChecked(true);
             int die = getSelectedDieSides();
             rolledHpValue = random.nextInt(die) + 1;
-            updatePreviews(nextLevel);
+            updatePreviews(totalNextLevel);
         });
         hpPreviewRow.addView(btnRerollHp);
         hpBox.addView(hpPreviewRow);
         root.addView(hpBox);
 
-        // 3. Amélioration de caractéristiques (niveaux 4, 8, 12, 16, 19)
-        if (Dnd5eCompendium.isAsiLevel(nextLevel)) {
-            LinearLayout asiBox = R20UiFactory.createR20Box(context);
-            TextView lblAsi = new TextView(context);
-            lblAsi.setText("3. AMÉLIORATION DE CARACTÉRISTIQUES (ASI — NIV. " + nextLevel + ")");
-            lblAsi.setTextSize(10.5f);
-            lblAsi.setTypeface(null, Typeface.BOLD);
-            lblAsi.setTextColor(R20UiFactory.COLOR_R20_RED);
-            asiBox.addView(lblAsi);
+        // 3. Amélioration de caractéristiques (ASI selon le niveau de classe)
+        asiBoxContainer = R20UiFactory.createR20Box(context);
+        TextView lblAsi = new TextView(context);
+        lblAsi.setText("3. AMÉLIORATION DE CARACTÉRISTIQUES (ASI — MAX 20)");
+        lblAsi.setTextSize(10.5f);
+        lblAsi.setTypeface(null, Typeface.BOLD);
+        lblAsi.setTextColor(R20UiFactory.COLOR_R20_RED);
+        asiBoxContainer.addView(lblAsi);
 
-            List<String> asiOptions = new ArrayList<>();
-            asiOptions.add("Aucune (+0)");
-            for (int i = 0; i < CharacterSheet.ABILITY_KEYS.length; i++) {
-                asiOptions.add("+1 " + CharacterSheet.ABILITY_LABELS[i]
-                        + " (" + sheet.getAbility(CharacterSheet.ABILITY_KEYS[i]) + ")");
-            }
-
-            spinnerAsi1 = new Spinner(context);
-            spinnerAsi1.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, asiOptions));
-            asiBox.addView(spinnerAsi1);
-
-            spinnerAsi2 = new Spinner(context);
-            spinnerAsi2.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, asiOptions));
-            asiBox.addView(spinnerAsi2);
-
-            root.addView(asiBox);
+        List<String> asiOptions = new ArrayList<>();
+        asiOptions.add("Aucune (+0)");
+        for (int i = 0; i < CharacterSheet.ABILITY_KEYS.length; i++) {
+            asiOptions.add("+1 " + CharacterSheet.ABILITY_LABELS[i]
+                    + " (" + sheet.getAbility(CharacterSheet.ABILITY_KEYS[i]) + ")");
         }
 
-        // 4. Choix des nouvelles capacités (Compendium)
+        spinnerAsi1 = new Spinner(context);
+        spinnerAsi1.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, asiOptions));
+        asiBoxContainer.addView(spinnerAsi1);
+
+        spinnerAsi2 = new Spinner(context);
+        spinnerAsi2.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, asiOptions));
+        asiBoxContainer.addView(spinnerAsi2);
+        root.addView(asiBoxContainer);
+
+        // 4. Capacités débloquées
         LinearLayout featBox = R20UiFactory.createR20Box(context);
         TextView lblFeat = new TextView(context);
-        lblFeat.setText("4. CHOISIR LES CAPACITÉS DU COMPENDIUM (NIV. " + nextLevel + ")");
+        lblFeat.setText("4. CAPACITÉS DE CLASSE / SOUS-CLASSE DÉBLOQUÉES");
         lblFeat.setTextSize(10.5f);
         lblFeat.setTypeface(null, Typeface.BOLD);
         lblFeat.setTextColor(R20UiFactory.COLOR_INK);
@@ -265,17 +280,17 @@ public class LevelUpDialog {
         featBox.addView(featuresChoicesContainer);
         root.addView(featBox);
 
-        // 5. Emplacements, nouveau sort de classe & amélioration des sorts existants
+        // 5. Sorts & emplacements
         LinearLayout spellBox = R20UiFactory.createR20Box(context);
         TextView lblSpell = new TextView(context);
-        lblSpell.setText("5. SORTS DE LA CLASSE & AMÉLIORATION D&D 5e");
+        lblSpell.setText("5. SORTS, EMPLACEMENTS & ÉCHELLE D&D 5e");
         lblSpell.setTextSize(10.5f);
         lblSpell.setTypeface(null, Typeface.BOLD);
         lblSpell.setTextColor(R20UiFactory.COLOR_INK);
         spellBox.addView(lblSpell);
 
         cbUpdateSpellSlots = new CheckBox(context);
-        cbUpdateSpellSlots.setText("Mettre à jour les emplacements de sorts selon la table D&D 5e");
+        cbUpdateSpellSlots.setText("Recalculer les emplacements de sorts (table multiclasse)");
         cbUpdateSpellSlots.setTextSize(11.5f);
         cbUpdateSpellSlots.setTextColor(R20UiFactory.COLOR_INK);
         cbUpdateSpellSlots.setChecked(true);
@@ -293,7 +308,7 @@ public class LevelUpDialog {
         spellBox.addView(spinnerClassSpell);
 
         TextView lblUpgradeSpell = new TextView(context);
-        lblUpgradeSpell.setText("AMÉLIORER UN SORT EXISTANT (TOUR D'ÉCHELLE / SUPÉRIEUR)");
+        lblUpgradeSpell.setText("AMÉLIORER UN SORT EXISTANT");
         lblUpgradeSpell.setTextSize(9.5f);
         lblUpgradeSpell.setTypeface(null, Typeface.BOLD);
         lblUpgradeSpell.setTextColor(R20UiFactory.COLOR_R20_RED);
@@ -310,7 +325,7 @@ public class LevelUpDialog {
         spellBox.addView(spinnerUpgradeSpell);
 
         List<String> slotChoices = new ArrayList<>();
-        int maxSlot = Math.max(1, Math.min(9, (nextLevel + 1) / 2));
+        int maxSlot = Math.max(1, Math.min(9, (totalNextLevel + 1) / 2));
         for (int s = 1; s <= maxSlot; s++) {
             slotChoices.add("Emplacement Niv." + s);
         }
@@ -328,10 +343,10 @@ public class LevelUpDialog {
         Button btnCancel = R20UiFactory.createPillButton(context, "Annuler", 0xFFE4E4E7, R20UiFactory.COLOR_INK, 0xFFA1A1AA);
         btnCancel.setOnClickListener(v -> dialog.dismiss());
 
-        Button btnConfirm = R20UiFactory.createPillButton(context, "Valider le Niveau " + nextLevel,
+        Button btnConfirm = R20UiFactory.createPillButton(context, "Valider (Total " + totalNextLevel + "/20)",
                 R20UiFactory.COLOR_R20_RED, Color.WHITE, 0xFF7F1D1D);
         btnConfirm.setOnClickListener(v -> {
-            applyLevelUp(nextLevel, rbRoll.isChecked());
+            applyLevelUp(totalNextLevel, rbRoll.isChecked());
             dialog.dismiss();
             if (onAppliedCallback != null) onAppliedCallback.run();
         });
@@ -347,7 +362,7 @@ public class LevelUpDialog {
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 rolledHpValue = -1;
                 populateSubclassSpinner();
-                updatePreviews(nextLevel);
+                updatePreviews(totalNextLevel);
             }
             @Override public void onNothingSelected(AdapterView<?> parent) {}
         });
@@ -355,15 +370,15 @@ public class LevelUpDialog {
         spinnerSubclass.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                updatePreviews(nextLevel);
+                updatePreviews(totalNextLevel);
             }
             @Override public void onNothingSelected(AdapterView<?> parent) {}
         });
 
-        rgHpMode.setOnCheckedChangeListener((group, checkedId) -> updatePreviews(nextLevel));
+        rgHpMode.setOnCheckedChangeListener((group, checkedId) -> updatePreviews(totalNextLevel));
 
         populateSubclassSpinner();
-        updatePreviews(nextLevel);
+        updatePreviews(totalNextLevel);
 
         dialog.setContentView(scroll);
         if (dialog.getWindow() != null) {
@@ -376,11 +391,29 @@ public class LevelUpDialog {
         dialog.show();
     }
 
+    private String checkMulticlassPrerequisite(String className) {
+        if (sheet.hasClass(className)) return null;
+        Dnd5eCompendium.ClassDefinition def = Dnd5eCompendium.getClassDef(className);
+        if (def == null || "none".equals(def.spellAbility)) return null;
+        int score = sheet.getAbility(def.spellAbility);
+        if (score < 13) {
+            return "Prérequis multiclasse : " + def.spellAbility.toUpperCase() + " 13 conseillé (actuel : " + score + ").";
+        }
+        return null;
+    }
+
     private void populateSubclassSpinner() {
         String selectedClass = (String) spinnerClass.getSelectedItem();
         Dnd5eCompendium.ClassDefinition def = Dnd5eCompendium.getClassDef(selectedClass);
         List<String> subs = new ArrayList<>();
-        subs.add(sheet.subclass != null && !sheet.subclass.trim().isEmpty() ? sheet.subclass : "Aucune / À choisir");
+        String existingSub = "";
+        for (CharacterSheet.ClassLevelEntry entry : sheet.classLevels) {
+            if (entry.className.equalsIgnoreCase(selectedClass) && !entry.subclassName.isEmpty()) {
+                existingSub = entry.subclassName;
+                break;
+            }
+        }
+        subs.add(!existingSub.isEmpty() ? existingSub : "Aucune / À choisir");
         if (def != null) {
             for (String sc : def.subclasses) {
                 if (!subs.contains(sc)) subs.add(sc);
@@ -410,7 +443,25 @@ public class LevelUpDialog {
         return Math.max(1, base + conMod);
     }
 
-    private void updatePreviews(int nextLevel) {
+    private void updatePreviews(int totalNextLevel) {
+        String selectedClass = (String) spinnerClass.getSelectedItem();
+        String selectedSub = (String) spinnerSubclass.getSelectedItem();
+        int currentClassLvl = sheet.getClassLevel(selectedClass);
+        int nextClassLvl = currentClassLvl + 1;
+
+        tvClassLevelBadge.setText("Progression : " + selectedClass + " Niv. " + currentClassLvl + " → Niv. " + nextClassLvl
+                + " (Total : " + totalNextLevel + "/20)");
+
+        String prereqMsg = checkMulticlassPrerequisite(selectedClass);
+        if (prereqMsg != null) {
+            tvMulticlassWarning.setText("⚠️ " + prereqMsg);
+            tvMulticlassWarning.setVisibility(View.VISIBLE);
+        } else {
+            tvMulticlassWarning.setVisibility(View.GONE);
+        }
+
+        asiBoxContainer.setVisibility(Dnd5eCompendium.isAsiLevel(nextClassLvl) ? View.VISIBLE : View.GONE);
+
         int die = getSelectedDieSides();
         int conMod = CharacterSheet.getAbilityMod(sheet.getAbility("con"));
         int fixedBase = (die / 2) + 1;
@@ -424,32 +475,28 @@ public class LevelUpDialog {
             tvHpPreview.setText("Gain PV (d" + die + ") : +" + fixedGain + " PV (" + fixedBase + " " + CharacterSheet.formatSigned(conMod) + " CON)");
         }
 
-        // Capacités choisissables du compendium pour ce niveau
         featuresChoicesContainer.removeAllViews();
         selectableFeatures.clear();
 
-        String selectedClass = (String) spinnerClass.getSelectedItem();
-        String selectedSub = (String) spinnerSubclass.getSelectedItem();
         Dnd5eCompendium.ClassDefinition def = Dnd5eCompendium.getClassDef(selectedClass);
-
         if (def == null) {
             TextView info = new TextView(context);
-            info.setText("• Progression pour " + selectedClass + " niveau " + nextLevel + " (dé de vie d" + die + ").");
+            info.setText("• Progression pour " + selectedClass + " niveau " + nextClassLvl + " (dé de vie d" + die + ").");
             info.setTextSize(12f);
             info.setTextColor(R20UiFactory.COLOR_INK);
             featuresChoicesContainer.addView(info);
         } else {
-            List<Dnd5eCompendium.LevelFeature> unlocked = def.getFeaturesForLevel(nextLevel, selectedSub);
+            List<Dnd5eCompendium.LevelFeature> unlocked = def.getFeaturesForLevel(nextClassLvl, selectedSub);
             if (unlocked.isEmpty()) {
                 TextView info = new TextView(context);
-                info.setText("• Aucune nouvelle capacité figée à ce niveau : ajustez vos emplacements ou sorts.");
+                info.setText("• Aucune nouvelle capacité figée au niveau " + nextClassLvl + " de " + selectedClass + ".");
                 info.setTextSize(12f);
                 info.setTextColor(R20UiFactory.COLOR_MUTED);
                 featuresChoicesContainer.addView(info);
             } else {
                 for (Dnd5eCompendium.LevelFeature f : unlocked) {
                     CheckBox cb = new CheckBox(context);
-                    cb.setText(f.name + " [" + f.source + "] — " + f.desc);
+                    cb.setText(f.name + " [" + f.source + " Niv." + nextClassLvl + "] — " + f.desc);
                     cb.setTextSize(11.5f);
                     cb.setTextColor(R20UiFactory.COLOR_INK);
                     cb.setChecked(true);
@@ -459,8 +506,7 @@ public class LevelUpDialog {
             }
         }
 
-        // Sorts filtrés uniquement pour la classe choisie
-        int maxSpellLevelAccessible = Math.max(0, Math.min(9, (nextLevel + 1) / 2));
+        int maxSpellLevelAccessible = Math.max(0, Math.min(9, (nextClassLvl + 1) / 2));
         currentAllowedSpells.clear();
         currentAllowedSpells.addAll(
                 OnlineCompendiumSync.getSpellsForClass(compendiumBundle, selectedClass, maxSpellLevelAccessible)
@@ -475,25 +521,23 @@ public class LevelUpDialog {
         spinnerClassSpell.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, spellChoices));
     }
 
-    private void applyLevelUp(int nextLevel, boolean isRollMode) {
+    private void applyLevelUp(int totalNextLevel, boolean isRollMode) {
+        if (sheet.getTotalLevel() >= 20) return;
+
         String selectedClass = (String) spinnerClass.getSelectedItem();
         String selectedSub = (String) spinnerSubclass.getSelectedItem();
+        String cleanSub = (selectedSub != null && !selectedSub.startsWith("Aucune")) ? selectedSub : "";
+        boolean isNewMulticlass = !sheet.hasClass(selectedClass) && !sheet.classLevels.isEmpty();
 
-        sheet.clazz = selectedClass;
-        if (selectedSub != null && !selectedSub.startsWith("Aucune")) {
-            sheet.subclass = selectedSub;
-        }
-        sheet.level = nextLevel;
-
-        int die = getSelectedDieSides();
-        sheet.hitDiceTotal = nextLevel + "d" + die;
-        sheet.hitDiceCurrent = String.valueOf(nextLevel);
+        sheet.addOrIncrementClassLevel(selectedClass, cleanSub);
+        sheet.hitDiceTotal = sheet.buildGroupedHitDicePool();
+        sheet.hitDiceCurrent = String.valueOf(totalNextLevel);
 
         int hpGain = computeHpGain(isRollMode);
         sheet.hpMax += hpGain;
         sheet.hpCurrent += hpGain;
 
-        if (spinnerAsi1 != null && spinnerAsi2 != null) {
+        if (asiBoxContainer.getVisibility() == View.VISIBLE && spinnerAsi1 != null && spinnerAsi2 != null) {
             int idx1 = spinnerAsi1.getSelectedItemPosition();
             int idx2 = spinnerAsi2.getSelectedItemPosition();
             if (idx1 > 0) {
@@ -507,25 +551,29 @@ public class LevelUpDialog {
         }
 
         Dnd5eCompendium.ClassDefinition def = Dnd5eCompendium.getClassDef(selectedClass);
-        if (def != null) {
-            if (cbApplyClassProficiencies.isChecked()) {
-                for (String k : CharacterSheet.ABILITY_KEYS) {
-                    sheet.saveProfs.put(k, def.savingThrows.contains(k));
-                }
+        if (def != null && cbApplyClassProficiencies.isChecked()) {
+            if (!"none".equals(def.spellAbility)) {
                 sheet.spellAbility = def.spellAbility;
-                if (!"none".equals(def.spellAbility)) {
-                    sheet.spellcastingClass = selectedClass;
+                sheet.spellcastingClass = selectedClass;
+            }
+            if (isNewMulticlass) {
+                String note = "\n[Multiclasse " + selectedClass + " : maîtrises de classe à vérifier]";
+                if (!sheet.proficiencies.contains(selectedClass)) {
+                    sheet.proficiencies = (sheet.proficiencies == null ? "" : sheet.proficiencies) + note;
                 }
             }
-            if (cbUpdateSpellSlots.isChecked() && !"none".equals(def.casterType)) {
-                int[] newSlots = Dnd5eCompendium.getSpellSlotsForClass(selectedClass, nextLevel);
+        }
+
+        if (cbUpdateSpellSlots.isChecked()) {
+            int effectiveCasterLevel = computeMulticlassCasterLevel();
+            if (effectiveCasterLevel > 0) {
+                int[] newSlots = Dnd5eCompendium.getSpellSlotsForClass("Magicien", effectiveCasterLevel);
                 for (int i = 0; i < 9; i++) {
                     sheet.spellSlotsMax[i] = newSlots[i];
                 }
             }
         }
 
-        // Ajoute uniquement les capacités cochées par le joueur
         for (SelectableFeature sf : selectableFeatures) {
             if (!sf.checkBox.isChecked()) continue;
             boolean alreadyHas = false;
@@ -536,11 +584,10 @@ public class LevelUpDialog {
                 }
             }
             if (!alreadyHas) {
-                sheet.features.add(new CharacterSheet.FeatureItem(sf.feature.name, sf.feature.source, sf.feature.desc));
+                sheet.features.add(new CharacterSheet.FeatureItem(sf.feature.name, selectedClass + " (" + sf.feature.source + ")", sf.feature.desc));
             }
         }
 
-        // Ajoute le nouveau sort choisi dans la liste filtrée de la classe
         if (spinnerClassSpell != null) {
             int spPos = spinnerClassSpell.getSelectedItemPosition();
             if (spPos > 0 && spPos - 1 < currentAllowedSpells.size()) {
@@ -551,16 +598,33 @@ public class LevelUpDialog {
             }
         }
 
-        // Améliore un sort déjà existant selon les règles D&D 5e
         if (spinnerUpgradeSpell != null) {
             int upIdx = spinnerUpgradeSpell.getSelectedItemPosition() - 1;
             if (upIdx >= 0 && upIdx < sheet.spells.size()) {
                 CharacterSheet.SpellItem targetSpell = sheet.spells.get(upIdx);
-                int chosenSlotLevel = spinnerUpcastSlot != null ? (spinnerUpcastSlot.getSelectedItemPosition() + 1) : nextLevel;
-                targetSpell.notes = Dnd5eCompendium.upgradeSpellText(targetSpell, nextLevel, chosenSlotLevel);
+                int chosenSlotLevel = spinnerUpcastSlot != null ? (spinnerUpcastSlot.getSelectedItemPosition() + 1) : totalNextLevel;
+                targetSpell.notes = Dnd5eCompendium.upgradeSpellText(targetSpell, totalNextLevel, chosenSlotLevel);
             }
         }
 
-        Toast.makeText(context, sheet.name + " passe niveau " + nextLevel + " (+" + hpGain + " PV) !", Toast.LENGTH_LONG).show();
+        Toast.makeText(
+                context,
+                sheet.name + " : " + sheet.clazz + " (Total " + sheet.getTotalLevel() + "/20, +" + hpGain + " PV) !",
+                Toast.LENGTH_LONG
+        ).show();
+    }
+
+    private int computeMulticlassCasterLevel() {
+        int total = 0;
+        for (CharacterSheet.ClassLevelEntry entry : sheet.classLevels) {
+            Dnd5eCompendium.ClassDefinition d = Dnd5eCompendium.getClassDef(entry.className);
+            if (d == null) continue;
+            if ("full".equals(d.casterType)) {
+                total += entry.level;
+            } else if ("half".equals(d.casterType)) {
+                total += entry.level / 2;
+            }
+        }
+        return Math.min(20, total);
     }
 }
