@@ -1559,31 +1559,40 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
-        int currentXp = 0;
-        try {
-            currentXp = Integer.parseInt(currentCharacter.xp.replaceAll("\\D", ""));
-        } catch (NumberFormatException ignored) {}
+        int currentXp = parseCurrentXp(currentCharacter);
+        int nextLevel = currentCharacter.level + 1;
+        int xpNeededForNext = CharacterSheet.XP_TABLE[nextLevel];
 
-        int xpNeededForNext = CharacterSheet.XP_TABLE[currentCharacter.level + 1];
-        boolean hasEnoughXp = currentXp >= xpNeededForNext;
-
-        String message = hasEnoughXp
-                ? "Repos long terminé ! Vous avez atteint " + currentXp + " / " + xpNeededForNext
-                + " XP : voulez-vous monter au niveau " + (currentCharacter.level + 1) + " maintenant ?"
-                : "Repos long terminé ! (XP actuel : " + currentXp + " / " + xpNeededForNext
-                + " XP pour le niveau " + (currentCharacter.level + 1) + "). Voulez-vous effectuer une montée de niveau durant ce repos long ?";
+        if (currentXp < xpNeededForNext) {
+            Toast.makeText(
+                    this,
+                    "Repos long terminé ! XP insuffisant pour le niveau " + nextLevel
+                            + " (" + currentXp + " / " + xpNeededForNext + " XP).",
+                    Toast.LENGTH_LONG
+            ).show();
+            return;
+        }
 
         new AlertDialog.Builder(this)
-                .setTitle("🏕️ Repos Long — Montée de niveau")
-                .setMessage(message)
+                .setTitle("🏕️ Repos Long — Montée de niveau disponible")
+                .setMessage("Repos long terminé ! Vous avez " + currentXp + " / " + xpNeededForNext
+                        + " XP. Voulez-vous monter au niveau " + nextLevel + " ?")
                 .setPositiveButton("Monter de niveau", (dialog, which) ->
                         new LevelUpDialog(this, currentCharacter, compendiumBundle,
                                 () -> loadCharacterIntoUI(currentCharacter)).show()
                 )
-                .setNegativeButton("Pas maintenant", null)
+                .setNegativeButton("Plus tard", null)
                 .show();
     }
 
+    private int parseCurrentXp(CharacterSheet character) {
+        if (character == null || character.xp == null) return 0;
+        try {
+            return Integer.parseInt(character.xp.replaceAll("\\D", ""));
+        } catch (NumberFormatException ignored) {
+            return 0;
+        }
+    }
     private void showCompendiumDialog() {
         List<String> classes = compendiumBundle != null && !compendiumBundle.classNames.isEmpty()
                 ? compendiumBundle.classNames
