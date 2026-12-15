@@ -42,4 +42,6 @@ dependencies {
     androidTestImplementation(libs.ext.junit)
     androidTestImplementation(libs.espresso.core)
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    // OCR hors ligne (modèle latin embarqué dans l'APK) pour les PDF sans texte
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 }

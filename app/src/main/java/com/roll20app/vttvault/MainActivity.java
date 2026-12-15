@@ -1962,21 +1962,23 @@ public class MainActivity extends AppCompatActivity {
                     mainHandler.post(() -> {
                         if (isFinishing() || isDestroyed()) return;
                         loadCharacterIntoUI(res.sheet);
-                        if (res.hadSelectableText) {
-                            Toast.makeText(
-                                    this,
-                                    "PDF \"" + res.sheet.name + "\" importé (" + res.pageCount + " p.).",
-                                    Toast.LENGTH_LONG
-                            ).show();
-                        } else {
-                            Toast.makeText(
-                                    this,
-                                    "PDF sans texte sélectionnable (scan/image) : fiche créée avec \"" + res.sheet.name + "\".",
-                                    Toast.LENGTH_LONG
-                            ).show();
+                        Toast.makeText(
+                                this,
+                                "PDF \"" + res.sheet.name + "\" importé (" + res.pageCount + " p.)"
+                                        + (res.usedOcr ? " par OCR." : "."),
+                                Toast.LENGTH_LONG
+                        ).show();
+                        if (!res.warnings.isEmpty()) {
+                            StringBuilder msg = new StringBuilder();
+                            for (String w : res.warnings) msg.append("• ").append(w).append("\n\n");
+                            new AlertDialog.Builder(this)
+                                    .setTitle("Import : " + res.warnings.size() + " point(s) à vérifier")
+                                    .setMessage(msg.toString().trim())
+                                    .setPositiveButton("Compris", null)
+                                    .show();
                         }
                     });
-                } catch (IOException e) {
+                } catch (IOException | RuntimeException | OutOfMemoryError e) {
                     mainHandler.post(() -> {
                         if (!isFinishing() && !isDestroyed()) {
                             Toast.makeText(
