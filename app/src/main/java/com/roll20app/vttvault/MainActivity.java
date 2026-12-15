@@ -258,7 +258,7 @@ public class MainActivity extends AppCompatActivity {
         sheetContainer.addView(sectionTraits);
         sheetContainer.addView(sectionSpells);
 
-        paperWrapper.addView(sheet);
+        paperWrapper.addView(sheetContainer);
         playerScrollView.addView(paperWrapper);
         tabContentContainer.addView(playerScrollView,
                 new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
