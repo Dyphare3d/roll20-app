@@ -1978,7 +1978,7 @@ public class MainActivity extends AppCompatActivity {
                                     .show();
                         }
                     });
-                } catch (IOException e) {
+                } catch (IOException | RuntimeException | OutOfMemoryError e) {
                     mainHandler.post(() -> {
                         if (!isFinishing() && !isDestroyed()) {
                             Toast.makeText(

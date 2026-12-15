@@ -41,6 +41,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -216,6 +218,15 @@ public final class PdfCharacterImporter {
             {"DESCRIPTION", "Description"}
     };
 
+    /** Libellés anglais du fond de la page des sorts, lus par l'OCR : jamais des noms de sorts. */
+    private static final List<String> TEMPLATE_SPELL_WORD_LIST = Arrays.asList(
+            "SPELL", "SPELLS", "SLOT", "SLOTS", "TOTAL", "EXPENDED", "SPELLCASTING", "CLASS",
+            "ABILITY", "BONUS", "ATTACK", "SAVE", "DC", "NAME", "PREPARED", "LEVEL"
+    );
+    private static final Pattern TEMPLATE_SPELL_WORDS = Pattern.compile(
+            "^((" + String.join("|", TEMPLATE_SPELL_WORD_LIST) + ")\\s*)+$"
+    );
+
     private static final Pattern INT_TOKEN = Pattern.compile("^[+-]?\\d{1,7}$");
     private static final String TRUNCATION = "…";
 
@@ -249,8 +260,15 @@ public final class PdfCharacterImporter {
             }
             try (OcrEngine ocr = new MlKitOcrEngine()) {
                 return importFromFile(tmp, displayName, renderer, ocr);
+            } catch (RuntimeException | OutOfMemoryError e) {
+                // Toute erreur imprévue (PDF malformé, mémoire) devient une erreur d'import, pas un crash.
+                throw new IOException("Import impossible : " + e, e);
             } finally {
-                if (renderer != null) renderer.close();
+                if (renderer != null) {
+                    try {
+                        renderer.close();
+                    } catch (IOException ignored) {}
+                }
             }
         } finally {
             //noinspection ResultOfMethodCallIgnored
@@ -258,47 +276,57 @@ public final class PdfCharacterImporter {
         }
     }
 
-    /** Cœur de l'import, indépendant de la source Android (utilisé aussi par les tests JVM). */
+    /** Cœur de l'import, indépendant de la source Android (rendu et OCR fournis en paramètres). */
     static ImportResult importFromFile(File pdf, String displayName, PageRenderer renderer, OcrEngine ocr) throws IOException {
         List<String> warnings = new ArrayList<>();
         List<Page> pages = new ArrayList<>();
         boolean hadText = false;
-        boolean usedOcr = false;
+        int ocrPages = 0;
+        List<Integer> unreadPages = new ArrayList<>();
         int pageCount;
 
+        // 1) Texte de toutes les pages, puis fermeture du document avant l'OCR (mémoire).
+        List<List<Word>> textWords = new ArrayList<>();
         try (PDDocument doc = PDDocument.load(pdf)) {
             if (doc.isEncrypted()) {
                 throw new IOException("PDF chiffré : import impossible.");
             }
             pageCount = doc.getNumberOfPages();
-            for (int p = 0; p < pageCount; p++) {
-                List<Word> words = extractTextWords(doc, p);
-                if (countLetterWords(words) >= 5) {
-                    hadText = true;
-                    pages.add(new Page(p, words, false));
-                    continue;
-                }
-                // Page sans texte exploitable : OCR embarqué.
-                List<Word> ocrWords = Collections.emptyList();
-                if (renderer != null && ocr != null) {
+            for (int p = 0; p < pageCount; p++) textWords.add(extractTextWords(doc, p));
+        }
+
+        // 2) Les pages sans texte (glyphes vectorisés, scan) passent en OCR embarqué.
+        for (int p = 0; p < pageCount; p++) {
+            List<Word> words = textWords.get(p);
+            if (countLetterWords(words) > 0) {
+                hadText = true;
+                pages.add(new Page(p, words, false));
+                continue;
+            }
+            List<Word> ocrWords = Collections.emptyList();
+            boolean read = false;
+            if (renderer != null && ocr != null) {
+                try {
                     PageImage img = renderer.render(p);
                     if (img != null) {
                         ocrWords = ocr.recognize(img);
-                        usedOcr = true;
-                        // TEMP-DEBUG-OCR
-                        StringBuilder dbg = new StringBuilder();
-                        for (Word w : ocrWords) dbg.append(String.format(Locale.ROOT, "%d|%.3f|%.3f|%.3f|%.3f|%s%n", p, w.x0, w.x1, w.y0, w.y1, w.text));
-                        for (String chunk : dbg.toString().split("\n")) android.util.Log.d("OCRDBG", chunk);
+                        read = true;
+                        ocrPages++;
                     }
+                } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                    read = false;
                 }
-                pages.add(new Page(p, ocrWords, true));
             }
+            if (!read) unreadPages.add(p + 1);
+            pages.add(new Page(p, ocrWords, true));
         }
 
-        if (usedOcr) {
-            warnings.add("PDF sans texte sélectionnable : fiche lue par reconnaissance optique (OCR). Vérifiez toutes les valeurs importées.");
-        } else if (!hadText) {
-            warnings.add("PDF sans texte sélectionnable et OCR indisponible : aucune donnée n'a pu être lue.");
+        if (ocrPages > 0) {
+            warnings.add((hadText ? ocrPages + " page(s) sans texte lue(s)" : "PDF sans texte sélectionnable : fiche lue")
+                    + " par reconnaissance optique (OCR). Vérifiez toutes les valeurs importées.");
+        }
+        if (!unreadPages.isEmpty()) {
+            warnings.add("Page(s) " + unreadPages + " sans texte et illisibles (rendu ou OCR impossible) : contenu non importé.");
         }
 
         JSONObject json = new SheetParser(pages, renderer, ocr, warnings).parse();
@@ -309,10 +337,7 @@ public final class PdfCharacterImporter {
         try {
             json.put("importWarnings", new JSONArray(warnings));
         } catch (JSONException ignored) {}
-        // TEMP-DEBUG-JSON
-        String dbgJson = sheet.toJson().toString();
-        for (int i = 0; i < dbgJson.length(); i += 3000) android.util.Log.d("JSONDBG", dbgJson.substring(i, Math.min(dbgJson.length(), i + 3000)));
-        return new ImportResult(sheet, json, dumpText(pages), pageCount, hadText, usedOcr, warnings);
+        return new ImportResult(sheet, json, dumpText(pages), pageCount, hadText, ocrPages > 0, warnings);
     }
 
     public static CharacterSheet buildSheetFromJson(JSONObject json, String fallbackName) {
@@ -449,7 +474,7 @@ public final class PdfCharacterImporter {
 
                 Header header = readHeader();
                 if (isBlankRoll20Sheet(header)) {
-                    warnings.add("Fiche Roll20 vierge (« New Adventurer ») : aucune donnée de personnage, toutes les valeurs sont à 0.");
+                    warnings.add("Fiche Roll20 vierge (« New Adventurer ») : aucune donnée de personnage, toutes les valeurs sont à 0 (les caractéristiques s'affichent à 1, minimum de l'app).");
                     return root;
                 }
 
@@ -466,6 +491,10 @@ public final class PdfCharacterImporter {
                 List<String> stream = descriptionStream();
                 root.put("features", buildFeatures(featureNames, stream));
                 readSpells(root, stream);
+                if (findLabel(main, "DEGATS", 0f, 1f, 0f, 1f) == null) {
+                    warnings.add("Tableau « Attaques et incantations » introuvable : attaques non lues.");
+                }
+                warnings.add("Inspiration et jets contre la mort (cases dessinées) ne sont pas importés : à cocher si besoin.");
                 return root;
             } catch (JSONException e) {
                 warnings.add("Erreur interne pendant l'analyse : " + e.getMessage());
@@ -531,10 +560,10 @@ public final class PdfCharacterImporter {
             JSONArray classLevels = new JSONArray();
             String raw = h.classAndLevel.trim();
             if (raw.isEmpty()) {
-                warnings.add("Classe et niveau absents de la fiche : à compléter.");
+                warnings.add("Classe et niveau absents de la fiche : à compléter (niveau 1 affiché par défaut).");
             } else if (raw.endsWith(TRUNCATION)) {
                 root.put("subclass", raw);
-                warnings.add("Classe et niveau tronqués par Roll20 (« " + raw + " ») : classe et niveau à compléter.");
+                warnings.add("Classe et niveau tronqués par Roll20 (« " + raw + " ») : classe et niveau à compléter (niveau 1 affiché par défaut).");
             } else {
                 // Multiclasse éventuelle : « Classe A 3 / Classe B 2 »
                 for (String part : raw.split("/")) {
@@ -546,7 +575,9 @@ public final class PdfCharacterImporter {
                     String[] cs = splitClassAndSubclass(m.group(1).trim());
                     int lvl = parseIntSafe(m.group(2), 0);
                     if (lvl < 1 || lvl > 20) {
-                        warnings.add("Niveau « " + m.group(2) + " » hors limites pour " + cs[0] + " : à vérifier.");
+                        warnings.add("Niveau « " + m.group(2) + " » hors limites pour « " + cs[0]
+                                + " » : classe et niveau à compléter (niveau 1 affiché par défaut).");
+                        continue;
                     }
                     JSONObject cl = new JSONObject();
                     cl.put("className", cs[0]);
@@ -596,7 +627,7 @@ public final class PdfCharacterImporter {
             for (int i = 0; i < 6; i++) {
                 String labelName = ABILITY_LABELS[i];
                 if (labels[i] == null) {
-                    warnings.add("Caractéristique " + labelName + " introuvable : valeur à 0.");
+                    warnings.add("Caractéristique " + labelName + " introuvable : affichée à 1 (minimum de l'app), à compléter.");
                     continue;
                 }
                 float yEnd = i < 5 && labels[i + 1] != null ? labels[i + 1].y0
@@ -613,7 +644,7 @@ public final class PdfCharacterImporter {
                         continue;
                     }
                 }
-                warnings.add("Score de " + labelName + " illisible : valeur à 0.");
+                warnings.add("Score de " + labelName + " illisible : affiché à 1 (minimum de l'app), à compléter.");
             }
         }
 
@@ -739,7 +770,7 @@ public final class PdfCharacterImporter {
                 float y0 = insp.y1 - 0.01f, y1 = hpMaxLbl.y0 - 0.002f;
                 Integer ac = firstInt(wordsIn(main, 0.35f, 0.45f, y0, y1));
                 if (ac != null) root.put("ac", ac);
-                else warnings.add("Classe d'armure illisible : valeur à 0.");
+                else warnings.add("Classe d'armure illisible : valeur à 0, à compléter.");
                 String speed = readSpeed(wordsIn(main, 0.54f, 0.66f, y0, y1));
                 if (!speed.isEmpty()) root.put("speed", speed);
                 else warnings.add("Vitesse illisible : à compléter.");
@@ -750,15 +781,19 @@ public final class PdfCharacterImporter {
             if (hpMaxLbl != null) {
                 Integer hpMax = firstInt(wordsIn(main, hpMaxLbl.x1, 0.66f, hpMaxLbl.y0 - 0.006f, hpMaxLbl.y1 + 0.006f));
                 if (hpMax != null) root.put("hpMax", hpMax);
-                else warnings.add("Points de vie max illisibles : valeur à 0.");
+                else warnings.add("Points de vie max illisibles : valeur à 0, à compléter.");
                 if (hpCurLbl != null) {
                     Integer cur = firstInt(wordsIn(main, 0.35f, 0.66f, hpMaxLbl.y1 + 0.002f, hpCurLbl.y0 - 0.001f));
                     if (cur != null) {
                         root.put("hpCurrent", cur);
-                    } else {
-                        root.put("hpCurrent", root.optInt("hpMax", 0));
+                    } else if (hpMax != null) {
+                        root.put("hpCurrent", hpMax);
                         warnings.add("Points de vie actuels non renseignés sur la fiche : initialisés aux PV max.");
+                    } else {
+                        warnings.add("Points de vie actuels illisibles : valeur à 0, à compléter.");
                     }
+                } else {
+                    warnings.add("Libellé « Points de vie actuels » introuvable : PV actuels à 0, à compléter.");
                 }
                 if (hpCurLbl != null && hpTmpLbl != null) {
                     Integer tmp = firstInt(wordsIn(main, 0.35f, 0.66f, hpCurLbl.y1 + 0.002f, hpTmpLbl.y0 - 0.001f));
@@ -770,19 +805,36 @@ public final class PdfCharacterImporter {
 
             if (hpTmpLbl != null) {
                 float yEnd = atkHdr != null ? atkHdr.y0 - 0.002f : hpTmpLbl.y1 + 0.12f;
-                Integer dice = firstInt(wordsIn(main, 0.35f, 0.50f, hpTmpLbl.y1 + 0.002f, yEnd));
-                if (dice != null) {
-                    Dnd5eCompendium.ClassDefinition def = Dnd5eCompendium.getClassDef(root.optString("clazz", ""));
+                // Cadre « Dés de vie » : « Total N » en haut, dés restants éventuels en dessous.
+                List<Integer> nums = new ArrayList<>();
+                for (Line l : buildLines(wordsIn(main, 0.35f, 0.50f, hpTmpLbl.y1 + 0.002f, yEnd))) {
+                    for (Word w : l.words) {
+                        Integer v = parseIntToken(w.text);
+                        if (v != null) nums.add(v);
+                    }
+                }
+                if (!nums.isEmpty()) {
+                    int dice = nums.get(0);
+                    JSONArray cls = root.optJSONArray("classLevels");
+                    Dnd5eCompendium.ClassDefinition def = cls != null && cls.length() == 1
+                            ? Dnd5eCompendium.getClassDef(root.optString("clazz", "")) : null;
                     if (def != null) {
                         root.put("hitDiceTotal", dice + "d" + def.hitDieSides);
                     } else {
                         root.put("hitDiceTotal", String.valueOf(dice));
                         warnings.add("Dés de vie : la fiche indique seulement « Total " + dice + " », type de dé à compléter.");
                     }
-                    root.put("hitDiceCurrent", String.valueOf(dice));
+                    if (nums.size() >= 2) {
+                        root.put("hitDiceCurrent", String.valueOf(nums.get(1)));
+                    } else {
+                        root.put("hitDiceCurrent", String.valueOf(dice));
+                        warnings.add("Dés de vie restants non renseignés sur la fiche : initialisés au total (" + dice + ").");
+                    }
                 } else {
                     warnings.add("Dés de vie illisibles : à compléter.");
                 }
+            } else {
+                warnings.add("Libellé « Points de vie temporaires » introuvable : PV temporaires et dés de vie non lus.");
             }
         }
 
@@ -808,7 +860,10 @@ public final class PdfCharacterImporter {
         private void readOtherProficiencies(JSONObject root) throws JSONException {
             Box passive = findLabel(main, "SAGESSE PASSIVE", 0f, 0.4f, 0.3f, 1f);
             Box other = findLabel(main, "AUTRES MAITRISES ET LANGUES", 0f, 0.4f, 0.3f, 1f);
-            if (passive == null || other == null) return;
+            if (passive == null || other == null) {
+                warnings.add("Zone « Autres maîtrises et langues » introuvable : non lue.");
+                return;
+            }
             StringBuilder sb = new StringBuilder();
             for (Line l : buildLines(wordsIn(main, 0f, 0.34f, passive.y1 + 0.002f, other.y0 - 0.001f))) {
                 String t = l.text();
@@ -905,7 +960,10 @@ public final class PdfCharacterImporter {
                         boolean any = false;
                         for (Word w : vals) {
                             Integer v = parseIntToken(w.text);
-                            if (v == null) continue;
+                            if (v == null) {
+                                warnings.add("Richesses : valeur illisible « " + w.text + " » ignorée (pièce à vérifier).");
+                                continue;
+                            }
                             for (int i = 0; i < 5; i++) {
                                 float cellStart = i == 0 ? bandX0 : hdr[i - 1].x1;
                                 if (w.x0 >= cellStart - 0.002f && w.x0 < hdr[i].x1) {
@@ -1096,28 +1154,65 @@ public final class PdfCharacterImporter {
         private void readSpells(JSONObject root, List<String> stream) throws JSONException {
             Map<String, JSONObject> spells = new LinkedHashMap<>();
             JSONArray slotsMax = root.getJSONArray("spellSlotsMax");
+            JSONArray slotsUsed = root.getJSONArray("spellSlotsUsed");
 
             // 1) Page récapitulative : caractéristique d'incantation, emplacements, sorts par niveau.
             for (Page p : pages) {
                 Box cantrips = findLabel(p, "TOURS DE MAGIE", 0f, 1f, 0f, 1f);
                 if (cantrips == null) continue;
                 readSpellAbility(root, p, cantrips);
+                // Gabarit : colonne 1 = niveaux 0 à 2, colonne 2 = 3 à 5, colonne 3 = 6 à 9. Chaque
+                // niveau commence par une ligne « <niveau> <emplacements> » (chiffre du niveau à
+                // ~0,036 du bord de colonne, total à ~0,095), puis la liste de ses sorts.
                 float[][] cols = {{0f, 0.33f}, {0.33f, 0.65f}, {0.65f, 1.01f}};
-                for (float[] c : cols) {
+                int[] firstLevel = {0, 3, 6};
+                boolean slotsUnsure = false;
+                for (int ci = 0; ci < cols.length; ci++) {
+                    float[] c = cols[ci];
                     int level = -1;
                     for (Line l : buildLines(wordsIn(p, c[0], c[1], cantrips.y0 - 0.01f, 1f))) {
-                        String t = l.text();
-                        if (norm(t).startsWith("0 TOURS DE MAGIE")) {
+                        if (norm(l.text()).contains("TOURS DE MAGIE")) {
                             level = 0;
                             continue;
                         }
-                        Matcher m = Pattern.compile("^([1-9])\\s+(\\d{1,2})$").matcher(t);
-                        if (m.find()) {
-                            level = parseIntSafe(m.group(1), -1);
-                            slotsMax.put(level - 1, parseIntSafe(m.group(2), 0));
+                        // Libellés du fond (SLOTS TOTAL, SLOTS EXPENDED…) retirés de la ligne.
+                        List<Word> kept = new ArrayList<>();
+                        for (Word w : l.words) {
+                            if (!isTemplateSpellWord(w.text, p.fromOcr)) kept.add(w);
+                        }
+                        if (kept.isEmpty()) continue;
+                        boolean allInts = true;
+                        for (Word w : kept) allInts &= parseIntToken(w.text) != null;
+                        if (allInts) {
+                            // En-tête de niveau : <niveau> <total> [<dépensés>] ; l'OCR peut perdre le niveau.
+                            Integer lvl = null, total = null, used = null;
+                            for (Word w : kept) {
+                                int v = parseIntToken(w.text);
+                                if (w.x0 - c[0] < 0.06f) lvl = v;
+                                else if (total == null) total = v;
+                                else if (used == null) used = v;
+                            }
+                            if (lvl != null && (lvl < 1 || lvl > 9)) {
+                                // Pastille « préparé » lue comme un chiffre, ou niveau aberrant : ligne ignorée.
+                                if (total == null) continue;
+                                lvl = null;
+                            }
+                            if (lvl == null) {
+                                if (total == null) continue;
+                                lvl = level < 0 ? firstLevel[ci] : level + 1;
+                                slotsUnsure = true;
+                                if (lvl < 1 || lvl > 9) continue;
+                            }
+                            level = lvl;
+                            if (total != null) slotsMax.put(level - 1, total);
+                            else slotsUnsure = true;
+                            if (used != null) slotsUsed.put(level - 1, used);
                             continue;
                         }
-                        if (level >= 0 && t.matches(".*\\p{L}.*")) {
+                        String t = joinWords(kept);
+                        // Case « préparé » lue par l'OCR devant le nom (O, o, 0, •).
+                        t = t.replaceFirst("^[Oo0•●○]\\s+(?=\\p{L})", "");
+                        if (level >= 0) {
                             warnIfTruncated("Sort", t);
                             JSONObject sp = new JSONObject();
                             sp.put("level", level);
@@ -1127,6 +1222,9 @@ public final class PdfCharacterImporter {
                             spells.put(normKey(t), sp);
                         }
                     }
+                }
+                if (slotsUnsure) {
+                    warnings.add("Emplacements de sorts partiellement illisibles : niveaux et totaux à vérifier.");
                 }
                 break;
             }
@@ -1331,6 +1429,17 @@ public final class PdfCharacterImporter {
         return out;
     }
 
+    /** Mot du fond de la page des sorts ; sur une page OCR, à une lettre près (« cLOTS »). */
+    private static boolean isTemplateSpellWord(String text, boolean fromOcr) {
+        String n = norm(text);
+        if (TEMPLATE_SPELL_WORDS.matcher(n).matches()) return true;
+        if (!fromOcr || n.length() < 4) return false;
+        for (String t : TEMPLATE_SPELL_WORD_LIST) {
+            if (Math.abs(t.length() - n.length()) <= 1 && editDistance(n, t) <= 1) return true;
+        }
+        return false;
+    }
+
     private static boolean labelMatches(String acc, String target, int tolerance) {
         if (tolerance == 0) return acc.equals(target);
         return Math.abs(acc.length() - target.length()) <= tolerance && editDistance(acc, target) <= tolerance;
@@ -1431,9 +1540,11 @@ public final class PdfCharacterImporter {
     }
 
     private static Integer firstInt(List<Word> words) {
-        for (Word w : sortByX(sortByY(words))) {
-            Integer v = parseIntToken(w.text);
-            if (v != null) return v;
+        for (Line l : buildLines(words)) {
+            for (Word w : l.words) {
+                Integer v = parseIntToken(w.text);
+                if (v != null) return v;
+            }
         }
         return null;
     }
@@ -1555,6 +1666,10 @@ public final class PdfCharacterImporter {
 
     /** Largeur de rendu en pixels : assez fine pour l'OCR des petits caractères de la fiche. */
     private static final int RENDER_WIDTH_PX = 1800;
+    private static final int RENDER_MAX_HEIGHT_PX = 1800 * 1414 / 1000;
+    /** Zone agrandie pour l'OCR ciblé : facteur ×3 plafonné à ce nombre de pixels de côté. */
+    private static final int ZOOM_MAX_SIDE_PX = 2400;
+    private static final long OCR_TIMEOUT_S = 60;
 
     static final class BitmapPageImage implements PageImage {
         final Bitmap bitmap;
@@ -1580,7 +1695,12 @@ public final class PdfCharacterImporter {
 
         AndroidPageRenderer(File pdf) throws IOException {
             fd = ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY);
-            pdfRenderer = new PdfRenderer(fd);
+            try {
+                pdfRenderer = new PdfRenderer(fd);
+            } catch (IOException | RuntimeException e) {
+                fd.close();
+                throw e;
+            }
         }
 
         @Override
@@ -1589,9 +1709,13 @@ public final class PdfCharacterImporter {
             if (cached != null) return cached;
             if (pageIndex < 0 || pageIndex >= pdfRenderer.getPageCount()) return null;
             try (PdfRenderer.Page page = pdfRenderer.openPage(pageIndex)) {
-                float scale = RENDER_WIDTH_PX / (float) page.getWidth();
+                if (page.getWidth() <= 0 || page.getHeight() <= 0) return null;
+                // Échelle bornée en largeur et en hauteur (page très longue) : ~13 Mo max par page.
+                float scale = Math.min(RENDER_WIDTH_PX / (float) page.getWidth(), RENDER_MAX_HEIGHT_PX / (float) page.getHeight());
                 Bitmap bmp = Bitmap.createBitmap(
-                        RENDER_WIDTH_PX, Math.round(page.getHeight() * scale), Bitmap.Config.ARGB_8888);
+                        Math.max(1, Math.round(page.getWidth() * scale)),
+                        Math.max(1, Math.round(page.getHeight() * scale)),
+                        Bitmap.Config.ARGB_8888);
                 bmp.eraseColor(Color.WHITE);
                 page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
                 BitmapPageImage img = new BitmapPageImage(bmp);
@@ -1607,8 +1731,11 @@ public final class PdfCharacterImporter {
         public synchronized void close() throws IOException {
             for (BitmapPageImage img : cache.values()) img.bitmap.recycle();
             cache.clear();
-            pdfRenderer.close();
-            fd.close();
+            try {
+                pdfRenderer.close();
+            } finally {
+                fd.close();
+            }
         }
     }
 
@@ -1632,8 +1759,9 @@ public final class PdfCharacterImporter {
             int w = Math.min(src.getWidth() - x, Math.round((region.x1 - region.x0) * src.getWidth()));
             int h = Math.min(src.getHeight() - y, Math.round((region.y1 - region.y0) * src.getHeight()));
             if (w < 4 || h < 4) return Collections.emptyList();
+            float zoom = Math.min(3f, ZOOM_MAX_SIDE_PX / (float) Math.max(w, h));
             Bitmap crop = Bitmap.createBitmap(src, x, y, w, h);
-            Bitmap zoomed = Bitmap.createScaledBitmap(crop, w * 3, h * 3, true);
+            Bitmap zoomed = Bitmap.createScaledBitmap(crop, Math.max(1, Math.round(w * zoom)), Math.max(1, Math.round(h * zoom)), true);
             try {
                 float fx = w / (float) src.getWidth(), fy = h / (float) src.getHeight();
                 return toPage(run(zoomed), zoomed.getWidth(), zoomed.getHeight(),
@@ -1649,7 +1777,9 @@ public final class PdfCharacterImporter {
                 recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
             }
             try {
-                return Tasks.await(recognizer.process(InputImage.fromBitmap(bmp, 0)));
+                return Tasks.await(recognizer.process(InputImage.fromBitmap(bmp, 0)), OCR_TIMEOUT_S, TimeUnit.SECONDS);
+            } catch (TimeoutException e) {
+                throw new IOException("Reconnaissance de texte (OCR) trop longue : abandon de la page.", e);
             } catch (ExecutionException e) {
                 throw new IOException("Échec de la reconnaissance de texte (OCR) : " + e.getMessage(), e);
             } catch (InterruptedException e) {
