@@ -117,10 +117,12 @@ public class MainActivity extends AppCompatActivity {
     private LinearLayout featuresListContainer;
     private LinearLayout spellsListContainer;
 
+    private ScrollView playerScrollView;
     private LinearLayout sectionStats;
     private LinearLayout sectionCombat;
     private LinearLayout sectionTraits;
     private LinearLayout sectionSpells;
+    private CompendiumTabView sectionCompendium;
     private final Map<String, Button> bottomNavButtons = new HashMap<>();
 
     @Override
@@ -136,6 +138,9 @@ public class MainActivity extends AppCompatActivity {
         diceTray = new DiceTrayDialog(this);
         setupActivityLaunchers();
         buildRootLayout();
+        if (sectionCompendium != null && compendiumBundle != null) {
+            sectionCompendium.updateFromCompendiumBundle(compendiumBundle);
+        }
         loadCharactersFromStorage();
 
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
@@ -153,8 +158,9 @@ public class MainActivity extends AppCompatActivity {
         OnlineCompendiumSync.syncFromOpen5e(this, new OnlineCompendiumSync.SyncCallback() {
             @Override
             public void onSuccess(OnlineCompendiumSync.CompendiumBundle bundle) {
-                if (!isFinishing() && !isDestroyed()) {
-                    compendiumBundle = bundle;
+                compendiumBundle = bundle;
+                if (sectionCompendium != null) {
+                    sectionCompendium.updateFromCompendiumBundle(bundle);
                 }
             }
 
@@ -225,11 +231,12 @@ public class MainActivity extends AppCompatActivity {
 
         root.addView(buildTopHeader());
 
-        ScrollView scrollView = new ScrollView(this);
-        scrollView.setFillViewport(true);
-        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-        );
+        FrameLayout tabContentContainer = new FrameLayout(this);
+        LinearLayout.LayoutParams contentLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+
+        playerScrollView = new ScrollView(this);
+        playerScrollView.setFillViewport(true);
 
         LinearLayout paperWrapper = new LinearLayout(this);
         paperWrapper.setOrientation(LinearLayout.VERTICAL);
@@ -252,9 +259,16 @@ public class MainActivity extends AppCompatActivity {
         sheetContainer.addView(sectionSpells);
 
         paperWrapper.addView(sheetContainer);
-        scrollView.addView(paperWrapper);
-        root.addView(scrollView, scrollLp);
+        playerScrollView.addView(paperWrapper);
+        tabContentContainer.addView(playerScrollView,
+                new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        sectionCompendium = buildCompendiumSection();
+        sectionCompendium.setVisibility(View.GONE);
+        tabContentContainer.addView(sectionCompendium,
+                new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        root.addView(tabContentContainer, contentLp);
         root.addView(buildBottomNavBar());
         setContentView(root);
     }
@@ -1241,6 +1255,15 @@ public class MainActivity extends AppCompatActivity {
         return col;
     }
 
+    private CompendiumTabView buildCompendiumSection() {
+        return new CompendiumTabView(this, importedSpell -> {
+            if (currentCharacter == null) return;
+            currentCharacter.spells.add(importedSpell);
+            renderSpellsList();
+            persistCurrentCharacter();
+        });
+    }
+
     private View buildBottomNavBar() {
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
@@ -1253,15 +1276,16 @@ public class MainActivity extends AppCompatActivity {
         String[][] tabs = {
                 {"stats", "📊\nStats"},
                 {"combat", "⚔️\nCombat"},
-                {"traits", "📜\nBio & Traits"},
-                {"spells", "✨\nGrimoire"}
+                {"traits", "📜\nBio"},
+                {"spells", "✨\nSorts"},
+                {"compendium", "📖\nCompendium"}
         };
         for (String[] t : tabs) {
             final String key = t[0];
             Button btn = new Button(this);
             btn.setText(t[1]);
             btn.setAllCaps(false);
-            btn.setTextSize(10.5f);
+            btn.setTextSize(10f);
             btn.setTypeface(null, Typeface.BOLD);
             btn.setOnClickListener(v -> switchMobileTab(key));
             bottomNavButtons.put(key, btn);
@@ -1271,7 +1295,7 @@ public class MainActivity extends AppCompatActivity {
         }
 
         Button diceBtn = R20UiFactory.createPillButton(this, "🎲\nDés", 0xFF27272A, 0xFFFCD34D, 0xFFB45309);
-        diceBtn.setTextSize(10.5f);
+        diceBtn.setTextSize(10f);
         diceBtn.setOnClickListener(v -> diceTray.show());
         LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         dLp.setMargins(R20UiFactory.dp(this, 2), 0, R20UiFactory.dp(this, 2), 0);
@@ -1282,10 +1306,20 @@ public class MainActivity extends AppCompatActivity {
 
     private void switchMobileTab(String tab) {
         activeMobileTab = tab;
-        sectionStats.setVisibility("stats".equals(tab) ? View.VISIBLE : View.GONE);
-        sectionCombat.setVisibility("combat".equals(tab) ? View.VISIBLE : View.GONE);
-        sectionTraits.setVisibility("traits".equals(tab) ? View.VISIBLE : View.GONE);
-        sectionSpells.setVisibility("spells".equals(tab) ? View.VISIBLE : View.GONE);
+        boolean isCompendium = "compendium".equals(tab);
+        if (playerScrollView != null) {
+            playerScrollView.setVisibility(isCompendium ? View.GONE : View.VISIBLE);
+        }
+        if (sectionCompendium != null) {
+            sectionCompendium.setVisibility(isCompendium ? View.VISIBLE : View.GONE);
+        }
+
+        if (!isCompendium) {
+            sectionStats.setVisibility("stats".equals(tab) ? View.VISIBLE : View.GONE);
+            sectionCombat.setVisibility("combat".equals(tab) ? View.VISIBLE : View.GONE);
+            sectionTraits.setVisibility("traits".equals(tab) ? View.VISIBLE : View.GONE);
+            sectionSpells.setVisibility("spells".equals(tab) ? View.VISIBLE : View.GONE);
+        }
 
         for (Map.Entry<String, Button> entry : bottomNavButtons.entrySet()) {
             boolean active = entry.getKey().equals(tab);
@@ -1798,45 +1832,9 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
-    private void showCompendiumDialog() {
-        List<String> classes = compendiumBundle != null && !compendiumBundle.classNames.isEmpty()
-                ? compendiumBundle.classNames
-                : Dnd5eCompendium.getAllClassNames();
-        String[] classArr = classes.toArray(new String[0]);
-
-        new AlertDialog.Builder(this)
-                .setTitle("📚 Base de connaissances D&D 5e")
-                .setItems(classArr, (dialog, index) -> {
-                    String chosen = classArr[index];
-                    new AlertDialog.Builder(this)
-                            .setTitle(chosen + " — Règles & Progression")
-                            .setMessage(Dnd5eCompendium.buildCompendiumSummary(chosen))
-                            .setPositiveButton("Fermer", null)
-                            .setNeutralButton("Appliquer cette classe", (d2, w2) -> {
-                                if (currentCharacter == null) return;
-                                currentCharacter.clazz = chosen;
-                                currentCharacter.classLevels.clear();
-                                currentCharacter.classLevels.add(
-                                        new CharacterSheet.ClassLevelEntry(chosen, "", currentCharacter.getTotalLevel())
-                                );
-                                Dnd5eCompendium.ClassDefinition def = Dnd5eCompendium.getClassDef(chosen);
-                                if (def != null) {
-                                    currentCharacter.hitDiceTotal = currentCharacter.getTotalLevel() + "d" + def.hitDieSides;
-                                    currentCharacter.spellAbility = def.spellAbility;
-                                    currentCharacter.spellcastingClass = "none".equals(def.spellAbility) ? "" : chosen;
-                                    int[] slots = Dnd5eCompendium.getSpellSlotsForClass(chosen, currentCharacter.getTotalLevel());
-                                    System.arraycopy(slots, 0, currentCharacter.spellSlotsMax, 0, 9);
-                                }
-                                loadCharacterIntoUI(currentCharacter);
-                            })
-                            .show();
-                })
-                .show();
-    }
-
     private void showQuickActionsDialog() {
         String[] options = {
-                "📚 Compendium D&D 5e (Classes & Capacités)",
+                "📖 Ouvrir l'onglet Compendium (Hors joueur)",
                 "🌐 Synchroniser Open5e (Classes, Races & Sorts)",
                 "🔮 Charger Esy Allah Lekalbar (PDF)",
                 "⚔️ Charger Zurvek Voidcarve (PDF)",
@@ -1852,7 +1850,7 @@ public class MainActivity extends AppCompatActivity {
                 .setItems(options, (d, which) -> {
                     switch (which) {
                         case 0:
-                            showCompendiumDialog();
+                            switchMobileTab("compendium");
                             break;
                         case 1:
                             OnlineCompendiumSync.syncFromOpen5e(this, new OnlineCompendiumSync.SyncCallback() {
@@ -1860,8 +1858,10 @@ public class MainActivity extends AppCompatActivity {
                                 public void onSuccess(OnlineCompendiumSync.CompendiumBundle bundle) {
                                     if (isFinishing() || isDestroyed()) return;
                                     compendiumBundle = bundle;
-                                    Toast.makeText(
-                                            MainActivity.this,
+                                    if (sectionCompendium != null) {
+                                        sectionCompendium.updateFromCompendiumBundle(bundle);
+                                    }
+                                    Toast.makeText(MainActivity.this,
                                             "Synchronisé : " + bundle.classNames.size() + " classes, "
                                                     + bundle.races.size() + " races, " + bundle.spells.size() + " sorts",
                                             Toast.LENGTH_LONG
@@ -2005,7 +2005,10 @@ public class MainActivity extends AppCompatActivity {
                 CharacterSheet imported = CharacterSheet.fromJson(json);
                 imported.id = "import_" + System.currentTimeMillis();
                 loadCharacterIntoUI(imported);
-                Toast.makeText(this, "Fiche \"" + imported.name + "\" importée", Toast.LENGTH_SHORT).show();
+                if (sectionCompendium != null) {
+                    sectionCompendium.appendFromCharacterSheet(imported);
+                }
+                Toast.makeText(this, "Fiche \"" + imported.name + "\" importée et ajoutée au Compendium", Toast.LENGTH_SHORT).show();
             } else {
                 CharacterSheet blank = new CharacterSheet("import_" + System.currentTimeMillis());
                 blank.backstory = raw.substring(0, Math.min(raw.length(), 4000));

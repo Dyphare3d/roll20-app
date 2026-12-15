@@ -6,9 +6,11 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public class CharacterSheet {
@@ -43,6 +45,111 @@ public class CharacterSheet {
             {"survival", "Survie", "wis", "Sag"},
             {"deception", "Tromperie", "cha", "Cha"}
     };
+
+    public enum CompendiumCategory {
+        ALL("Tout voir"),
+        SPELLS("Sorts"),
+        FEATURES("Capacités & Traits"),
+        EQUIPMENT("Équipement"),
+        CLASSES("Classes"),
+        RACES("Races & Historiques");
+
+        public final String label;
+
+        CompendiumCategory(String label) {
+            this.label = label;
+        }
+    }
+
+    public static class CompendiumEntry {
+        public String id;
+        public CompendiumCategory category;
+        public String name;
+        public String subtitle;
+        public int level;
+        public List<String> tags;
+        public String summary;
+        public String details;
+
+        public CompendiumEntry() {
+            this.id = "";
+            this.category = CompendiumCategory.SPELLS;
+            this.name = "";
+            this.subtitle = "";
+            this.level = 0;
+            this.tags = new ArrayList<>();
+            this.summary = "";
+            this.details = "";
+        }
+
+        public CompendiumEntry(
+                String id,
+                CompendiumCategory category,
+                String name,
+                String subtitle,
+                int level,
+                List<String> tags,
+                String summary,
+                String details
+        ) {
+            this.id = id != null ? id : "";
+            this.category = category != null ? category : CompendiumCategory.SPELLS;
+            this.name = name != null ? name : "";
+            this.subtitle = subtitle != null ? subtitle : "";
+            this.level = level;
+            this.tags = tags != null ? new ArrayList<>(tags) : new ArrayList<>();
+            this.summary = summary != null ? summary : "";
+            this.details = details != null ? details : "";
+        }
+
+        public boolean canAddToSheet() {
+            return category == CompendiumCategory.SPELLS
+                    || category == CompendiumCategory.FEATURES
+                    || category == CompendiumCategory.EQUIPMENT;
+        }
+    }
+
+    /**
+     * État de l'onglet Compendium : isolé de la fiche personnage.
+     * Par défaut, activeCategory = ALL (tout est visible d'un coup).
+     */
+    public static class CompendiumBrowserState {
+        public CompendiumCategory activeCategory = CompendiumCategory.ALL;
+        public String searchQuery = "";
+        public int levelFilter = -1; // -1 = tous niveaux
+        public List<CompendiumEntry> entries = new ArrayList<>(buildDefaultCompendiumEntries());
+
+        public List<CompendiumEntry> getVisibleEntries() {
+            String q = searchQuery == null ? "" : searchQuery.trim().toLowerCase(Locale.ROOT);
+            List<CompendiumEntry> out = new ArrayList<>();
+            for (CompendiumEntry e : entries) {
+                if (activeCategory != null && activeCategory != CompendiumCategory.ALL && e.category != activeCategory) {
+                    continue;
+                }
+                if (levelFilter >= 0 && e.category == CompendiumCategory.SPELLS && e.level != levelFilter) {
+                    continue;
+                }
+                if (!q.isEmpty()) {
+                    boolean matches = e.name.toLowerCase(Locale.ROOT).contains(q)
+                            || e.category.label.toLowerCase(Locale.ROOT).contains(q)
+                            || e.subtitle.toLowerCase(Locale.ROOT).contains(q)
+                            || e.summary.toLowerCase(Locale.ROOT).contains(q)
+                            || e.details.toLowerCase(Locale.ROOT).contains(q);
+                    if (!matches) {
+                        for (String tag : e.tags) {
+                            if (tag.toLowerCase(Locale.ROOT).contains(q)) {
+                                matches = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!matches) continue;
+                }
+                out.add(e);
+            }
+            return out;
+        }
+    }
 
     public static class ClassLevelEntry {
         public String className;
@@ -158,6 +265,8 @@ public class CharacterSheet {
     public final int[] spellSlotsMax = new int[9];
     public final List<SpellItem> spells = new ArrayList<>();
 
+    public final transient CompendiumBrowserState compendiumState = new CompendiumBrowserState();
+
     public CharacterSheet(String id) {
         this.id = id;
         for (String k : ABILITY_KEYS) {
@@ -172,6 +281,96 @@ public class CharacterSheet {
         coins.put("ep", 0);
         coins.put("gp", 0);
         coins.put("pp", 0);
+    }
+
+    /**
+     * Ajoute un sort, une capacité ou un équipement du compendium à la fiche
+     * sans jamais modifier la classe, la sous-classe, le niveau ni les stats.
+     */
+    public void addCompendiumEntryToSheet(CompendiumEntry entry) {
+        if (entry == null) return;
+        String descText = !entry.details.isEmpty() ? entry.details : entry.summary;
+        if (entry.category == CompendiumCategory.SPELLS) {
+            spells.add(new SpellItem(
+                    Math.max(0, Math.min(9, entry.level)),
+                    entry.name,
+                    entry.subtitle,
+                    descText
+            ));
+        } else if (entry.category == CompendiumCategory.FEATURES) {
+            features.add(new FeatureItem(
+                    entry.name,
+                    entry.subtitle.isEmpty() ? "Compendium" : entry.subtitle,
+                    descText
+            ));
+        } else if (entry.category == CompendiumCategory.EQUIPMENT) {
+            equipment.add(new EquipmentItem(entry.name, 1));
+        }
+    }
+
+    public static List<CompendiumEntry> buildDefaultCompendiumEntries() {
+        List<CompendiumEntry> list = new ArrayList<>();
+        list.add(new CompendiumEntry(
+                "spell_fireball",
+                CompendiumCategory.SPELLS,
+                "Fireball",
+                "Évocation • Niv. 3",
+                3,
+                Arrays.asList("feu", "zone", "3e"),
+                "Éclair de flammes explosif en sphère de 6 m de rayon.",
+                "Incantation : 1 action | Portée : 45 m | Durée : Instantanée. Jet de sauvegarde de Dextérité (8d6 dégâts de feu, moitié en cas de réussite)."
+        ));
+        list.add(new CompendiumEntry(
+                "spell_healing_word",
+                CompendiumCategory.SPELLS,
+                "Mot de guérison",
+                "Évocation • Niv. 1",
+                1,
+                Arrays.asList("soin", "action bonus", "1er"),
+                "Soigne rapidement une créature visible à portée.",
+                "Incantation : 1 action bonus | Portée : 18 m | Durée : Instantanée. Récupère 1d4 + modificateur d'incantation PV."
+        ));
+        list.add(new CompendiumEntry(
+                "feat_darkvision",
+                CompendiumCategory.FEATURES,
+                "Vision dans le noir",
+                "Trait racial",
+                0,
+                Arrays.asList("vision", "obscurité"),
+                "Permet de voir dans l'obscurité comme en lumière vive.",
+                "Dans l'obscurité totale, la zone est perçue en nuances de gris."
+        ));
+        list.add(new CompendiumEntry(
+                "eq_leather_armor",
+                CompendiumCategory.EQUIPMENT,
+                "Armure de cuir",
+                "Armure légère",
+                0,
+                Arrays.asList("armure", "ca"),
+                "CA 11 + modificateur de Dextérité.",
+                "Plastron assoupli et renforcé, sans désavantage aux tests de Discrétion."
+        ));
+        list.add(new CompendiumEntry(
+                "cls_bard",
+                CompendiumCategory.CLASSES,
+                "Barde",
+                "Dé de vie : d8 • Incantation : Charisme",
+                1,
+                Arrays.asList("soutien", "charisme", "sorts"),
+                "Lanceur de sorts polyvalent reposant sur l'Inspiration bardique.",
+                "Consultation libre : n'altère pas la classe actuelle du personnage."
+        ));
+        list.add(new CompendiumEntry(
+                "race_human",
+                CompendiumCategory.RACES,
+                "Humain",
+                "Taille Moyenne • Vitesse 9 m",
+                0,
+                Arrays.asList("polyvalent", "9m"),
+                "Adaptable à tous les rôles et historiques.",
+                "Consultation libre : n'altère pas la race actuelle du personnage."
+        ));
+        return Collections.unmodifiableList(list);
     }
 
     public int getTotalLevel() {
