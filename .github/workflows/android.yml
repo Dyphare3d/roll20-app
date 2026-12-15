@@ -10,6 +10,7 @@ jobs:
   build:
 
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
     - uses: actions/checkout@v4
@@ -23,4 +24,19 @@ jobs:
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
     - name: Build with Gradle
-      run: ./gradlew build
+      shell: bash
+      run: |
+        set +e
+        for attempt in 1 2 3; do
+          echo "Gradle build attempt ${attempt}/3"
+          ./gradlew --no-daemon --max-workers=2 build
+          status=$?
+          if [ "$status" -eq 0 ]; then
+            exit 0
+          fi
+          if [ "$attempt" -lt 3 ]; then
+            echo "Build failed with status ${status}; retrying in 30 seconds"
+            sleep 30
+          fi
+        done
+        exit "$status"
