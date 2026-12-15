@@ -341,4 +341,30 @@ public final class Dnd5eCompendium {
         }
         return sb.toString().trim();
     }
+
+    public static int getCantripDiceCountForLevel(int characterLevel) {
+        if (characterLevel >= 17) return 4;
+        if (characterLevel >= 11) return 3;
+        if (characterLevel >= 5) return 2;
+        return 1;
+    }
+
+    public static String upgradeSpellText(CharacterSheet.SpellItem spell, int newCharacterLevel, int upcastSlotLevel) {
+        String baseNotes = spell.notes != null ? spell.notes.trim() : "";
+        if (spell.level == 0) {
+            int diceCount = getCantripDiceCountForLevel(newCharacterLevel);
+            String scaled = baseNotes.replaceAll("(?i)\\b1(d\\d+)", diceCount + "$1");
+            if (scaled.equals(baseNotes) && !baseNotes.contains("Niv." + newCharacterLevel)) {
+                return (baseNotes.isEmpty() ? "" : baseNotes + " • ")
+                        + "Échelle tour de magie niv." + newCharacterLevel + " (" + diceCount + " dés)";
+            }
+            return scaled;
+        } else {
+            int effectiveSlot = Math.max(spell.level, upcastSlotLevel);
+            String tag = "[Amélioré Niv." + effectiveSlot + "]";
+            if (baseNotes.contains(tag)) return baseNotes;
+            return (baseNotes.isEmpty() ? "" : baseNotes + " • ") + tag;
+        }
+    }
+
 }
