@@ -534,6 +534,84 @@ public class MainFlowsInstrumentedTest {
         onView(withHint("Rechercher (sort, classe, race, objet...)")).perform(replaceText(""), closeSoftKeyboard());
     }
 
+    /** Annulation : une perte de PV rapide s'annule, et le bouton « ↶ » n'apparaît que s'il y a quelque chose à annuler. */
+    @Test
+    public void hpUndo_restoresPreviousHpAndHidesButton() {
+        AtomicInteger hpBefore = new AtomicInteger();
+        AtomicInteger hpAfterDamage = new AtomicInteger();
+        AtomicInteger hpAfterUndo = new AtomicInteger();
+        AtomicInteger btnBefore = new AtomicInteger(-1);
+        AtomicInteger btnAfterDamage = new AtomicInteger(-1);
+        AtomicInteger btnAfterUndo = new AtomicInteger(-1);
+        scenario.onActivity(a -> {
+            a.loadCharacterIntoUI(a.currentCharacter); // historique neuf
+            btnBefore.set(a.combatTab.btnUndoHp.getVisibility());
+            hpBefore.set(a.currentCharacter.hpCurrent);
+            a.combatTab.adjustHp(-3);
+            hpAfterDamage.set(a.currentCharacter.hpCurrent);
+            btnAfterDamage.set(a.combatTab.btnUndoHp.getVisibility());
+            a.undoLastHpChange();
+            hpAfterUndo.set(a.currentCharacter.hpCurrent);
+            btnAfterUndo.set(a.combatTab.btnUndoHp.getVisibility());
+        });
+        assertEquals(View.GONE, btnBefore.get());
+        assertTrue(hpAfterDamage.get() < hpBefore.get() || hpBefore.get() <= 0);
+        assertEquals(View.VISIBLE, btnAfterDamage.get());
+        assertEquals(hpBefore.get(), hpAfterUndo.get());
+        assertEquals(View.GONE, btnAfterUndo.get());
+    }
+
+    /** Épuisement par niveaux : le panneau Effets affiche le niveau, « + » l'augmente et les jets suivent. */
+    @Test
+    public void exhaustion_stepperInEffectsPanelDrivesRolls() {
+        AtomicInteger level = new AtomicInteger(-1);
+        AtomicInteger attackMode = new AtomicInteger(99);
+        scenario.onActivity(a -> {
+            a.currentCharacter.setExhaustionLevel(2);
+            EffectsDialogs.showEffectsPanel(a, a.currentCharacter, a::refreshAfterSession);
+        });
+        onView(withText("😩 Épuisement : niveau 2 / 6")).inRoot(isDialog()).perform(scrollTo()).check(matches(isDisplayed()));
+        onView(withContentDescription("Augmenter l'épuisement")).inRoot(isDialog()).perform(scrollTo(), click());
+        onView(withText("😩 Épuisement : niveau 3 / 6")).inRoot(isDialog()).check(matches(isDisplayed()));
+        pressBack();
+        scenario.onActivity(a -> {
+            level.set(a.currentCharacter.exhaustionLevel);
+            attackMode.set(a.currentCharacter.rollAdjust(RulesEngine.RollKind.ATTACK, null).mode());
+            a.currentCharacter.setExhaustionLevel(0);
+            a.refreshAfterSession();
+        });
+        assertEquals(3, level.get());
+        assertEquals(-1, attackMode.get());
+    }
+
+    /** Performance : le compendium affiche 40 cartes, puis 40 de plus à la demande (sans tout reconstruire). */
+    @Test
+    public void compendium_rendersFirstPageThenMore() {
+        onView(withContentDescription("Onglet Compendium")).perform(click());
+        AtomicInteger first = new AtomicInteger(-1);
+        AtomicInteger renders = new AtomicInteger();
+        long end = SystemClock.uptimeMillis() + 10_000;
+        while (first.get() <= 0 && SystemClock.uptimeMillis() < end) {
+            SystemClock.sleep(300);
+            scenario.onActivity(a -> {
+                first.set(a.sectionCompendium.renderedCards);
+                renders.set(a.sectionCompendium.renderCount);
+            });
+        }
+        assertTrue("première page : " + first.get(), first.get() > 0 && first.get() <= CompendiumTabView.PAGE_SIZE);
+        if (first.get() < CompendiumTabView.PAGE_SIZE) return; // filtre restreint : pas de page suivante
+        onView(withContentDescription("Afficher plus d'entrées du compendium")).perform(scrollTo(), click());
+        AtomicInteger second = new AtomicInteger();
+        AtomicInteger rendersAfter = new AtomicInteger();
+        scenario.onActivity(a -> {
+            second.set(a.sectionCompendium.renderedCards);
+            rendersAfter.set(a.sectionCompendium.renderCount);
+        });
+        assertTrue("après « plus » : " + second.get(), second.get() > first.get()
+                && second.get() <= CompendiumTabView.PAGE_SIZE * 2);
+        assertEquals("ajout sans nouveau rendu complet", renders.get(), rendersAfter.get());
+    }
+
     private static android.widget.EditText findByHint(View v, String hint) {
         if (v instanceof android.widget.EditText) {
             CharSequence h = ((android.widget.EditText) v).getHint();

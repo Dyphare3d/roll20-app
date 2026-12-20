@@ -203,7 +203,7 @@ public final class SessionDialogs {
                         + " (max(10, dégâts / 2)), modificateur " + CharacterSheet.formatSigned(mod) + ".")
                 .setPositiveButton("🎲 JDS Constitution (DD " + dc + ")", (d, w) -> {
                     if (tray == null) return;
-                    RulesEngine.RollAdjust adj = RulesEngine.conditionAdjust(s.conditions, RulesEngine.RollKind.SAVE, "con");
+                    RulesEngine.RollAdjust adj = s.rollAdjust(RulesEngine.RollKind.SAVE, "con");
                     DiceTrayDialog.RollResult res = tray.rollD20("JS Concentration (DD " + dc + ")", mod, adj);
                     boolean success = s.resolveConcentrationSave(res.total, res.autoFail, dc);
                     if (alive(a)) {
@@ -296,6 +296,7 @@ public final class SessionDialogs {
                     }
                     s.conditions.clear();
                     for (int i = 0; i < all.length; i++) if (checked[i]) s.conditions.add(all[i].name());
+                    s.normalizeExhaustion();
                     if (!added.isEmpty()) s.addLog("Conditions + " + String.join(", ", added));
                     if (!removed.isEmpty()) s.addLog("Conditions − " + String.join(", ", removed));
                     changed(onChanged);
@@ -434,7 +435,7 @@ public final class SessionDialogs {
                     int[] res = cast.get();
                     if (res == null) return;
                     int mod = spellAttackBonus(s);
-                    RulesEngine.RollAdjust adj = RulesEngine.conditionAdjust(s.conditions, RulesEngine.RollKind.ATTACK, null);
+                    RulesEngine.RollAdjust adj = s.rollAdjust(RulesEngine.RollKind.ATTACK, null);
                     tray.rollD20("Jet d'attaque — " + name, mod, adj);
                     applyConcentration(s, cbConc.isChecked(), name);
                     changed(onChanged);

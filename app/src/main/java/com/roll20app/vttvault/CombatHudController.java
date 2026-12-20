@@ -21,7 +21,7 @@ final class CombatHudController {
     private final MainActivity a;
     View hudSection;
     TextView tvName, tvHp, tvTemp, tvAc, tvInit, tvSpeed, tvConcentration, tvConcentrationDc, tvDeath;
-    Button btnEndConcentration;
+    Button btnEndConcentration, btnUndo;
     LinearLayout deathCard;
     final Button[] successBoxes = new Button[3];
     final Button[] failBoxes = new Button[3];
@@ -76,6 +76,8 @@ final class CombatHudController {
         hpActions.addView(action("💥 Dégâts", "dmg"), weight());
         hpActions.addView(action("💚 Soins", "heal"), weight());
         hpActions.addView(action("🛡 PV temp.", "temp"), weight());
+        btnUndo = CombatTabController.undoButton(a);
+        hpActions.addView(btnUndo);
         hpCard.addView(hpActions, margins(0, 8, 0, 0));
         col.addView(hpCard, margins(0, 0, 0, 10));
 
@@ -160,7 +162,9 @@ final class CombatHudController {
         tvTemp.setTextColor(c.hpTemp > 0 ? Parchment.INFO_INK : Parchment.HINT);
         tvAc.setText(String.valueOf(c.ac));
         tvInit.setText(CharacterSheet.formatSigned(CharacterSheet.getAbilityMod(c.getAbility("dex"))));
-        tvSpeed.setText(c.speed != null && !c.speed.trim().isEmpty() ? c.speed.trim() : "—");
+        String speed = RulesEngine.speedWithExhaustion(c.speed, c.exhaustionLevel);
+        tvSpeed.setText(speed.isEmpty() ? "—" : speed);
+        btnUndo.setVisibility(a.hpHistory.canUndo() ? View.VISIBLE : View.GONE);
         tvConcentration.setText(SheetSummary.hudConcentrationLine(c.concentrationSpell));
         tvConcentration.setTextColor(c.isConcentrating() ? Parchment.MAGIC_INK : Parchment.MUTED);
         tvConcentrationDc.setText(SheetSummary.concentrationDcHint(c.isConcentrating()));

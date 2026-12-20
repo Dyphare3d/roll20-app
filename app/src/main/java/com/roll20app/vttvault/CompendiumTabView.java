@@ -51,7 +51,14 @@ public class CompendiumTabView extends ScrollView {
         void onCompendiumStateChanged();
     }
 
-    private static final int MAX_RENDERED = 150;
+    static final int MAX_RENDERED = 150;
+    /** Rendu incrémental : 40 cartes par page (≈ 45 ms) au lieu de 150 d'un coup (≈ 170 ms). */
+    static final int PAGE_SIZE = 40;
+    private int renderLimit = PAGE_SIZE;
+    private List<CompendiumRepository.Entry> lastVisible = java.util.Collections.emptyList();
+    /** Cartes actuellement affichées (lu par les tests instrumentés). */
+    int renderedCards = 0;
+    private View moreFooter;
     private static final long SEARCH_DEBOUNCE_MS = 350;
     /** Rendu local regroupé : une seule passe filtre + cartes par rafale de frappes. */
     static final long LOCAL_RENDER_DELAY_MS = 120;
@@ -1138,7 +1145,19 @@ public class CompendiumTabView extends ScrollView {
     /** Option d'affichage « Badges techniques » (lue à chaque rendu de liste). */
     private boolean showTechBadges = true;
 
+    /** Fin (exclue) de la page suivante : bornée par le total et par {@link #MAX_RENDERED}. Pur, testable. */
+    static int nextPageEnd(int rendered, int total) {
+        return Math.max(0, Math.min(total, Math.min(MAX_RENDERED, rendered + PAGE_SIZE)));
+    }
+
+    /** Nouveau filtre / recherche : retour à la première page. */
     private void renderList() {
+        renderList(false);
+    }
+
+    /** @param keepLimit conserve le nombre de cartes déjà dépliées (ex. : favori basculé en bas de liste) */
+    private void renderList(boolean keepLimit) {
+        if (!keepLimit) renderLimit = PAGE_SIZE;
         if (listContainer == null) return;
         if (getVisibility() != VISIBLE || !isAttachedToWindow()) {
             listDirty = true;
@@ -1155,25 +1174,51 @@ public class CompendiumTabView extends ScrollView {
         List<CompendiumRepository.Entry> visible = CompendiumRepository.filterAdvanced(
                 all, selectedCategory, searchQuery, currentFilterState(), favorites.keySet(), sheetClassAliases());
         tvCount.setText(visible.size() + " entrée(s) affichée(s) / " + all.size() + " au total");
-        int pad = R20UiFactory.dp(getContext(), 10);
+        lastVisible = visible;
+        renderedCards = 0;
+        moreFooter = null;
+        appendCards(Math.max(PAGE_SIZE, Math.min(renderLimit, MAX_RENDERED)));
+        android.util.Log.i("VTTPerf", "compendium : " + renderedCards + " carte(s) / " + visible.size()
+                + " en " + ((System.nanoTime() - t0) / 1_000_000) + " ms");
+    }
 
-        int rendered = 0;
-        for (CompendiumRepository.Entry item : visible) {
-            if (rendered >= MAX_RENDERED) break;
-            rendered++;
-            listContainer.addView(buildCard(item, pad), cardLp());
+    /** Ajoute des cartes jusqu'à {@code limit} sans reconstruire celles déjà affichées. */
+    private void appendCards(int limit) {
+        if (listContainer == null) return;
+        if (moreFooter != null) {
+            listContainer.removeView(moreFooter);
+            moreFooter = null;
         }
-        if (visible.size() > rendered) {
+        int pad = R20UiFactory.dp(getContext(), 10);
+        int end = Math.min(lastVisible.size(), Math.min(MAX_RENDERED, limit));
+        for (int i = renderedCards; i < end; i++) listContainer.addView(buildCard(lastVisible.get(i), pad), cardLp());
+        renderedCards = Math.max(renderedCards, end);
+        renderLimit = Math.max(PAGE_SIZE, renderedCards);
+        int remaining = lastVisible.size() - renderedCards;
+        if (remaining <= 0) return;
+        if (renderedCards < MAX_RENDERED) {
+            int next = nextPageEnd(renderedCards, lastVisible.size()) - renderedCards;
+            Button more = R20UiFactory.createPillButton(getContext(), "Afficher " + next + " de plus (" + remaining + " restante(s))",
+                    Parchment.SURFACE, Parchment.INK, Parchment.BORDER);
+            more.setContentDescription("Afficher plus d'entrées du compendium");
+            more.setOnClickListener(v -> {
+                long t0 = System.nanoTime();
+                appendCards(nextPageEnd(renderedCards, lastVisible.size()));
+                android.util.Log.i("VTTPerf", "compendium (page suivante) : " + renderedCards + " carte(s) en "
+                        + ((System.nanoTime() - t0) / 1_000_000) + " ms");
+            });
+            moreFooter = more;
+            listContainer.addView(more, cardLp());
+        } else {
             TextView more = new TextView(getContext());
-            more.setText("… " + (visible.size() - rendered) + " entrée(s) de plus : affinez la recherche ou les filtres.");
+            more.setText("… " + remaining + " entrée(s) de plus : affinez la recherche ou les filtres.");
             more.setTextColor(Parchment.HINT);
             more.setTextSize(11.5f);
             more.setGravity(Gravity.CENTER);
             more.setPadding(0, pad, 0, pad);
+            moreFooter = more;
             listContainer.addView(more);
         }
-        android.util.Log.i("VTTPerf", "compendium : " + rendered + " carte(s) / " + visible.size()
-                + " en " + ((System.nanoTime() - t0) / 1_000_000) + " ms");
     }
 
     private LinearLayout.LayoutParams cardLp() {
@@ -1213,7 +1258,7 @@ public class CompendiumTabView extends ScrollView {
             if (now) favorites.put(key, item);
             else favorites.remove(key);
             refreshFilterChips();
-            renderList();
+            renderList(true);
             Toast.makeText(getContext(), now ? "Épinglé (disponible hors ligne)" : "Retiré des favoris", Toast.LENGTH_SHORT).show();
         });
         titleRow.addView(star);

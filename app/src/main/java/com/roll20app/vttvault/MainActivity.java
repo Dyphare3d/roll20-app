@@ -63,6 +63,8 @@ public class MainActivity extends AppCompatActivity {
     boolean isEditMode = true;
     String activeMobileTab = "stats";
     boolean isBindingUI = false;
+    /** Annulation des modifications de PV (mémoire seule, réinitialisée à chaque fiche). */
+    final HpHistory hpHistory = new HpHistory();
 
     final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor();
     final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -435,6 +437,7 @@ public class MainActivity extends AppCompatActivity {
     void loadCharacterIntoUI(CharacterSheet c) {
         isBindingUI = true;
         currentCharacter = c;
+        hpHistory.reset(HpHistory.State.of(c));
 
         etName.setText(c.name);
         etClass.setText(c.clazz);
@@ -658,8 +661,26 @@ public class MainActivity extends AppCompatActivity {
         Toast.makeText(this, "Fiche dupliquée : " + copy.name, Toast.LENGTH_SHORT).show();
     }
 
+    /** Note l'état vital courant (avant une action de PV) pour que l'annulation y revienne. */
+    void markHpBaseline() {
+        if (currentCharacter != null) hpHistory.observe(HpHistory.State.of(currentCharacter));
+    }
+
+    /** Annule la dernière modification de PV / PV temporaires / jets contre la mort / concentration. */
+    void undoLastHpChange() {
+        if (currentCharacter == null || !hpHistory.canUndo()) return;
+        String label = hpHistory.undoLabel(HpHistory.State.of(currentCharacter));
+        HpHistory.State prev = hpHistory.undo();
+        if (prev == null) return;
+        prev.applyTo(currentCharacter);
+        currentCharacter.addLog("Annulation : " + label);
+        Toast.makeText(this, "↶ Annulé : " + label, Toast.LENGTH_SHORT).show();
+        refreshAfterSession();
+    }
+
     void refreshAfterSession() {
         if (currentCharacter == null) return;
+        hpHistory.observe(HpHistory.State.of(currentCharacter));
         isBindingUI = true;
         try {
             etHpCurrent.setText(String.valueOf(currentCharacter.hpCurrent));

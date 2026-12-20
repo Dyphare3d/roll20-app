@@ -251,7 +251,7 @@ final class StatsTabController {
     /** Jet de d20 contextuel : maîtrise déjà incluse dans {@code mod}, conditions appliquées. */
     void rollCheck(String label, int mod, RulesEngine.RollKind kind, String abilityKey) {
         if (a.currentCharacter == null) return;
-        RulesEngine.RollAdjust adj = RulesEngine.conditionAdjust(a.currentCharacter.conditions, kind, abilityKey);
+        RulesEngine.RollAdjust adj = a.currentCharacter.rollAdjust(kind, abilityKey);
         // Attaques : seuil de critique du personnage (19 / 18 pour le Champion).
         int crit = kind == RulesEngine.RollKind.ATTACK ? RulesEngine.critThreshold(a.currentCharacter) : 20;
         a.diceTray.rollD20(label, mod, adj, crit);

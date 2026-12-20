@@ -533,7 +533,7 @@ public final class RulesEngine {
         RESTRAINED("Entravé", "Vitesse 0. Désavantage à vos attaques et aux JS de DEX ; avantage aux attaques contre vous."),
         STUNNED("Étourdi", "Neutralisé. Échec auto aux JS de FOR et DEX ; avantage aux attaques contre vous."),
         UNCONSCIOUS("Inconscient", "Neutralisé, à terre. Échec auto aux JS de FOR et DEX ; coups au contact critiques."),
-        EXHAUSTION("Épuisement", "Niv. 1 : désavantage aux tests de caractéristique (niveaux supérieurs : voir règles).");
+        EXHAUSTION("Épuisement", "Effets cumulatifs selon le niveau (1 à 6) : voir le panneau Effets & Malus.");
 
         public final String label;
         public final String reminder;
@@ -571,6 +571,47 @@ public final class RulesEngine {
 
     /** Effets des conditions actives sur un jet (attaque, test, sauvegarde de la caractéristique donnée). */
     public static RollAdjust conditionAdjust(Collection<String> conditionKeys, RollKind kind, String abilityKey) {
+        return conditionAdjust(conditionKeys, kind, abilityKey, 0);
+    }
+
+    /** Niveau d'épuisement maximal (5e : niveau 6 = mort). */
+    public static final int EXHAUSTION_MAX = 6;
+
+    private static final String[] EXHAUSTION_EFFECTS = {
+            "Désavantage aux tests de caractéristique",
+            "Vitesse divisée par deux",
+            "Désavantage aux jets d'attaque et de sauvegarde",
+            "PV maximum divisés par deux",
+            "Vitesse réduite à 0",
+            "Mort",
+    };
+
+    /** Effets cumulés de l'épuisement au niveau donné (vide au niveau 0). Pur, testable. */
+    public static List<String> exhaustionEffects(int level) {
+        List<String> out = new ArrayList<>();
+        int lvl = Math.max(0, Math.min(EXHAUSTION_MAX, level));
+        for (int i = 0; i < lvl; i++) out.add("Niv. " + (i + 1) + " : " + EXHAUSTION_EFFECTS[i]);
+        return out;
+    }
+
+    /** Vitesse affichée compte tenu de l'épuisement (niv. 2 : moitié, niv. 5+ : 0). Pur, testable. */
+    public static String speedWithExhaustion(String speed, int level) {
+        String base = speed != null ? speed.trim() : "";
+        if (level >= 5) return "0" + (base.isEmpty() ? "" : " (épuisement)");
+        if (level < 2 || base.isEmpty()) return base;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+)").matcher(base);
+        if (!m.find()) return base + " (÷2)";
+        int n = Integer.parseInt(m.group(1));
+        String halved = (n / 2) + (n % 2 != 0 ? ",5" : "");
+        return base.substring(0, m.start()) + halved + base.substring(m.end()) + " (÷2)";
+    }
+
+    /**
+     * Comme {@link #conditionAdjust(Collection, RollKind, String)}, avec le niveau d'épuisement :
+     * niv. 1+ désavantage aux tests, niv. 3+ désavantage aux attaques et sauvegardes. Un épuisement
+     * présent sans niveau (ancienne sauvegarde) compte comme niveau 1.
+     */
+    public static RollAdjust conditionAdjust(Collection<String> conditionKeys, RollKind kind, String abilityKey, int exhaustionLevel) {
         RollAdjust out = new RollAdjust();
         if (conditionKeys == null || kind == null) return out;
         boolean isCheck = kind == RollKind.ABILITY_CHECK || kind == RollKind.SKILL || kind == RollKind.INITIATIVE;
@@ -587,9 +628,14 @@ public final class RulesEngine {
                 case POISONED:
                     if (kind == RollKind.ATTACK || isCheck) dis(out, c);
                     break;
-                case EXHAUSTION:
-                    if (isCheck) dis(out, c);
+                case EXHAUSTION: {
+                    int lvl = Math.max(1, Math.min(EXHAUSTION_MAX, exhaustionLevel));
+                    if (isCheck || (lvl >= 3 && (kind == RollKind.ATTACK || kind == RollKind.SAVE))) {
+                        out.disadvantage = true;
+                        out.reasons.add(c.label + " niv. " + lvl + " (désavantage)");
+                    }
                     break;
+                }
                 case RESTRAINED:
                     if (kind == RollKind.ATTACK || (kind == RollKind.SAVE && "dex".equals(abilityKey))) dis(out, c);
                     break;

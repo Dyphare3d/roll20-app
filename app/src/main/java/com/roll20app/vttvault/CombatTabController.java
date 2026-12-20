@@ -30,6 +30,8 @@ final class CombatTabController {
     private final MainActivity a;
     LinearLayout attacksListContainer;
     Button btnEffectsBadge;
+    /** « ↶ » : visible seulement s'il y a une modification de PV à annuler. */
+    Button btnUndoHp;
     Button btnEndConcentration;
     View conditionsScroll;
     LinearLayout equipmentListContainer;
@@ -585,6 +587,7 @@ final class CombatTabController {
 
     void adjustHp(int delta) {
         if (a.currentCharacter == null) return;
+        a.markHpBaseline();
         if (delta < 0) {
             // Les PV temporaires absorbent les dégâts en premier.
             int[] r = RulesEngine.applyDamage(a.currentCharacter.hpCurrent, a.currentCharacter.hpTemp, -delta);
@@ -654,13 +657,27 @@ final class CombatTabController {
             lp.setMargins(R20UiFactory.dp(a, 2), 0, R20UiFactory.dp(a, 2), 0);
             actions.addView(b, lp);
         }
+        btnUndoHp = undoButton(a);
+        actions.addView(btnUndoHp);
         band.addView(actions);
 
         R20UiFactory.addBoxFooterTitle(a, band, "État en jeu");
         return band;
     }
 
+    /** Bouton compact d'annulation des PV, partagé par l'onglet Combat et le HUD. */
+    static Button undoButton(MainActivity a) {
+        Button b = R20UiFactory.createPillButton(a, "↶", Parchment.SURFACE, R20UiFactory.COLOR_INK, Parchment.BORDER);
+        b.setContentDescription("Annuler la dernière modification des PV");
+        b.setMinWidth(R20UiFactory.dp(a, Parchment.TOUCH_DP));
+        b.setMinimumWidth(R20UiFactory.dp(a, Parchment.TOUCH_DP));
+        b.setOnClickListener(v -> a.undoLastHpChange());
+        b.setVisibility(View.GONE);
+        return b;
+    }
+
     void refreshStatusBand() {
+        if (btnUndoHp != null) btnUndoHp.setVisibility(a.hpHistory.canUndo() ? View.VISIBLE : View.GONE);
         if (tvConcentration == null || statusConditionsRow == null || a.currentCharacter == null) return;
         String conc = a.currentCharacter.concentrationSpell != null ? a.currentCharacter.concentrationSpell : "";
         // Anti-surcharge : sans concentration, la ligne disparaît (choix via le panneau « Effets »).
@@ -794,6 +811,12 @@ final class CombatTabController {
         }
     }
 
+    /** Poids porté (équipement + pièces) et capacité de charge (FOR × 15). */
+    static String carriedSummary(CharacterSheet c) {
+        double lb = InventoryRules.totalWeight(c.equipment) + CoinPurse.weightPounds(c.coins);
+        return InventoryRules.formatWeight(lb) + InventoryRules.encumbranceSuffix(lb, c.getAbility("str"));
+    }
+
     /** Résumés de la bourse et de la CA calculée sous l'inventaire. */
     void refreshInventorySummaries() {
         if (a.currentCharacter == null) return;
@@ -802,13 +825,14 @@ final class CombatTabController {
             InventoryRules.ArmorClassResult r = InventoryRules.computeArmorClass(a.currentCharacter);
             tvArmorSummary.setText("CA calculée " + r.total + (r.total != a.currentCharacter.ac ? " (fiche : " + a.currentCharacter.ac + ")" : " ✓")
                     + " • Harmonisation " + InventoryRules.countAttuned(a.currentCharacter.equipment) + "/" + InventoryRules.MAX_ATTUNED
-                    + " • Poids " + InventoryRules.formatWeight(InventoryRules.totalWeight(a.currentCharacter.equipment) + CoinPurse.weightPounds(a.currentCharacter.coins)));
+                    + " • Poids " + carriedSummary(a.currentCharacter));
         }
     }
 
     /** Actions rapides PV / effets, partagées par l'onglet Combat et le HUD de combat. */
     void runQuickAction(String key) {
         if (a.currentCharacter == null) return;
+        a.markHpBaseline();
         switch (key) {
             case "dmg":
                 if (a.uiOptions.isEnabled(UiOptions.Flag.ADVANCED_DAMAGE)) {

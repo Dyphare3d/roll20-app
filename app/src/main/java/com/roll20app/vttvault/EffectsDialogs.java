@@ -55,6 +55,11 @@ public final class EffectsDialogs {
 
     /** Résumé lisible de l'impact des conditions sur les jets (pur, testable). */
     static List<String> rollImpactLines(List<String> conditions) {
+        return rollImpactLines(conditions, 0);
+    }
+
+    /** Idem, avec le niveau d'épuisement (désavantage aux attaques et JS dès le niveau 3). */
+    static List<String> rollImpactLines(List<String> conditions, int exhaustionLevel) {
         List<String> out = new ArrayList<>();
         Object[][] probes = {
                 {"Attaques", RulesEngine.RollKind.ATTACK, null},
@@ -63,7 +68,7 @@ public final class EffectsDialogs {
                 {"JS Dextérité", RulesEngine.RollKind.SAVE, "dex"},
         };
         for (Object[] p : probes) {
-            RulesEngine.RollAdjust adj = RulesEngine.conditionAdjust(conditions, (RulesEngine.RollKind) p[1], (String) p[2]);
+            RulesEngine.RollAdjust adj = RulesEngine.conditionAdjust(conditions, (RulesEngine.RollKind) p[1], (String) p[2], exhaustionLevel);
             String effect = adj.autoFail ? "échec automatique"
                     : adj.mode() > 0 ? "avantage" : adj.mode() < 0 ? "désavantage" : null;
             if (effect != null) out.add(p[0] + " : " + effect + " (" + String.join(", ", adj.reasons) + ")");
@@ -113,7 +118,9 @@ public final class EffectsDialogs {
         });
         root.addView(manage);
 
-        List<String> impact = rollImpactLines(s.conditions);
+        root.addView(buildExhaustionStepper(a, s, onChanged));
+
+        List<String> impact = rollImpactLines(s.conditions, s.exhaustionLevel);
         if (!impact.isEmpty()) {
             root.addView(text(a, "🎲 Impact sur les jets (appliqué automatiquement)", 13f, true));
             for (String l : impact) root.addView(text(a, "• " + l, 11.5f, false));
@@ -146,6 +153,56 @@ public final class EffectsDialogs {
                 .setNegativeButton("Fermer", null)
                 .create();
         if (SessionDialogs.alive(a)) holder[0].show();
+    }
+
+    /** Libellé du niveau d'épuisement (pur, testable). */
+    static String exhaustionTitle(int level) {
+        return "😩 Épuisement : " + (level <= 0 ? "aucun" : "niveau " + level + " / " + RulesEngine.EXHAUSTION_MAX);
+    }
+
+    /** Sélecteur − / + du niveau d'épuisement, avec ses effets cumulés (mis à jour sur place). */
+    private static View buildExhaustionStepper(Activity a, CharacterSheet s, Runnable onChanged) {
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout row = new LinearLayout(a);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView title = text(a, exhaustionTitle(s.exhaustionLevel), 13f, true);
+        row.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        Button minus = pill(a, "−");
+        minus.setContentDescription("Réduire l'épuisement");
+        Button plus = pill(a, "+");
+        plus.setContentDescription("Augmenter l'épuisement");
+        row.addView(minus);
+        row.addView(plus);
+        box.addView(row);
+        LinearLayout effects = new LinearLayout(a);
+        effects.setOrientation(LinearLayout.VERTICAL);
+        box.addView(effects);
+        Runnable render = () -> {
+            title.setText(exhaustionTitle(s.exhaustionLevel));
+            effects.removeAllViews();
+            for (String line : RulesEngine.exhaustionEffects(s.exhaustionLevel)) {
+                TextView tv = text(a, "• " + line, 11.5f, false);
+                tv.setTextColor(Parchment.GOLD_INK);
+                effects.addView(tv);
+            }
+            minus.setEnabled(s.exhaustionLevel > 0);
+            plus.setEnabled(s.exhaustionLevel < RulesEngine.EXHAUSTION_MAX);
+        };
+        View.OnClickListener step = v -> {
+            int before = s.exhaustionLevel;
+            s.setExhaustionLevel(before + (v == plus ? 1 : -1));
+            if (s.exhaustionLevel == before) return;
+            s.addLog("Épuisement : niv. " + before + " → " + s.exhaustionLevel
+                    + (s.exhaustionLevel >= RulesEngine.EXHAUSTION_MAX ? " (mort)" : ""));
+            render.run();
+            if (onChanged != null) onChanged.run();
+        };
+        minus.setOnClickListener(step);
+        plus.setOnClickListener(step);
+        render.run();
+        return box;
     }
 
     private static EditText field(Activity a, String hint, List<String> values) {
