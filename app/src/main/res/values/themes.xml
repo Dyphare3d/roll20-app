@@ -1,8 +1,49 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Base application theme. -->
+    <!--
+      Thème jour / nuit : « Parchemin moderne » (clair) ou « Table sombre » (sombre).
+      Le mode est choisi par ThemeMode (Sombre / Clair / Système) via AppCompatDelegate ;
+      les couleurs viennent de values/colors.xml et values-night/colors.xml.
+    -->
     <style name="Base.Theme.VTTVault" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- Customize your light theme here. -->
-        <!-- <item name="colorPrimary">@color/my_light_primary</item> -->
+        <item name="colorPrimary">@color/sheet_accent</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">@color/sheet_accent_tint</item>
+        <item name="colorOnPrimaryContainer">@color/sheet_accent_dark</item>
+        <item name="colorSecondary">@color/sheet_green</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSurface">@color/sheet_card</item>
+        <item name="colorOnSurface">@color/sheet_ink</item>
+        <item name="colorOnSurfaceVariant">@color/sheet_muted</item>
+        <item name="colorOutline">@color/sheet_border</item>
+        <item name="android:colorBackground">@color/sheet_bg</item>
+        <item name="android:windowBackground">@color/sheet_bg</item>
+        <item name="android:textColorPrimary">@color/sheet_ink</item>
+        <item name="android:textColorSecondary">@color/sheet_muted</item>
+        <item name="colorAccent">@color/sheet_accent</item>
+        <item name="android:colorAccent">@color/sheet_accent</item>
+        <item name="android:colorControlActivated">@color/sheet_accent</item>
+        <item name="android:alertDialogTheme">@style/Theme.VTTVault.Dialog</item>
+    </style>
+
+    <!-- Dialogues android.app.AlertDialog : fond carte, accent du thème (au lieu du sarcelle par défaut). -->
+    <style name="Theme.VTTVault.Dialog" parent="ThemeOverlay.Material3.Dialog.Alert">
+        <item name="android:colorAccent">@color/sheet_accent</item>
+        <item name="android:colorControlActivated">@color/sheet_accent</item>
+        <item name="colorPrimary">@color/sheet_accent</item>
+        <item name="colorSurface">@color/sheet_card</item>
+        <item name="android:colorBackground">@color/sheet_card</item>
+        <item name="android:windowBackground">@drawable/dialog_background</item>
+        <item name="android:textColorPrimary">@color/sheet_ink</item>
+        <item name="android:textColorSecondary">@color/sheet_muted</item>
+        <item name="android:buttonBarButtonStyle">@style/Theme.VTTVault.DialogButton</item>
+    </style>
+
+    <style name="Theme.VTTVault.DialogButton" parent="android:Widget.Material.Button.Borderless.Colored">
+        <item name="android:textColor">@color/sheet_accent</item>
+        <item name="android:minWidth">48dp</item>
+        <item name="android:paddingStart">10dp</item>
+        <item name="android:paddingEnd">10dp</item>
+        <item name="android:maxLines">1</item>
     </style>
 
     <style name="Theme.VTTVault" parent="Base.Theme.VTTVault" />

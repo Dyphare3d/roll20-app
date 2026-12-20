@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Application uniquement francophone, UI construite en code avec des libellés dynamiques
+         (PV, modificateurs, emplacements…) : les libellés stables (navigation, menu, marque)
+         sont dans strings.xml, le reste n'a pas vocation à être traduit. -->
+    <issue id="SetTextI18n" severity="ignore" />
+    <!-- Faux positif : TrustManager permissif interne à BouncyCastle (dépendance transitive de
+         pdfbox-android), jamais utilisé par l'application ; nos connexions HTTPS (Open5e) utilisent
+         le TrustManager système par défaut. -->
+    <issue id="TrustAllX509TrustManager">
+        <ignore path="**/org/bouncycastle/**" />
+        <ignore regexp="org\.bouncycastle" />
+    </issue>
+</lint>

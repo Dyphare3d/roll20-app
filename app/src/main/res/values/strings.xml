@@ -1,3 +1,26 @@
 <resources>
-    <string name="app_name">VTTVault</string>
+    <string name="app_name">D&amp;D Sheet</string>
+
+    <!-- Barre de navigation inférieure (maquette Parchemin moderne) -->
+    <string name="nav_sheet">Fiche</string>
+    <string name="nav_spells">Sorts</string>
+    <string name="nav_compendium">Compendium</string>
+    <string name="nav_conditions">Conditions</string>
+
+    <!-- Actions rapides (descriptions d'accessibilité) -->
+    <string name="action_dice">Lancer les dés</string>
+    <string name="action_short_rest">Repos court</string>
+    <string name="action_long_rest">Repos long</string>
+    <string name="action_quick_view">Lecture rapide</string>
+    <string name="action_initiative">Initiative</string>
+    <string name="action_notebook">Carnet de session</string>
+
+    <!-- Menu ⋮ -->
+    <string name="menu_title">Menu D&amp;D Sheet</string>
+    <string name="menu_back">← Retour</string>
+    <string name="menu_section_game">🎲 Partie</string>
+    <string name="menu_section_characters">🧙 Personnages</string>
+    <string name="menu_section_io">💾 Exports &amp; sauvegardes</string>
+    <string name="menu_section_compendium">📖 Compendium &amp; homebrew</string>
+    <string name="menu_section_options">⚙️ Options &amp; diagnostics</string>
 </resources>

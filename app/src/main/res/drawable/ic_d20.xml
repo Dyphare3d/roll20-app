@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- d20 monochrome (bouton flottant « Lancer les dés »), teinté par le code. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="56"
+    android:viewportHeight="56">
+    <group android:translateX="-26" android:translateY="-26">
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="3.5" android:strokeLineJoin="round"
+            android:pathData="M54,28L76.5,41L76.5,67L54,80L31.5,67L31.5,41Z" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M54,38L69,63L39,63Z" />
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2.5" android:strokeLineCap="round"
+            android:pathData="M54,28L54,38M76.5,41L54,38M31.5,41L54,38M76.5,41L69,63M31.5,41L39,63M76.5,67L69,63M31.5,67L39,63M54,80L69,63M54,80L39,63" />
+    </group>
+</vector>

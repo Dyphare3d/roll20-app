@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Thème sombre « Table sombre » (miroir de Parchment.apply(true)). -->
+    <color name="sheet_bg">#141210</color>
+    <color name="sheet_card">#1E1B17</color>
+    <color name="sheet_border">#3B352D</color>
+    <color name="sheet_accent">#C94A5E</color>
+    <color name="sheet_accent_tint">#3A1F25</color>
+    <color name="sheet_accent_dark">#E8A3AE</color>
+    <color name="sheet_green">#6FC08A</color>
+    <color name="sheet_ink">#EEE7DA</color>
+    <color name="sheet_muted">#B5AB98</color>
+</resources>

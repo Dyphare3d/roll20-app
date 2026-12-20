@@ -7,10 +7,8 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
@@ -23,6 +21,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -31,8 +30,21 @@ public final class Open5eSpellImporter {
     private static final String SPELLS_ENDPOINT = "https://api.open5e.com/v1/spells/";
     private static final int CONNECT_TIMEOUT_MS = 10_000;
     private static final int READ_TIMEOUT_MS = 12_000;
+    private static final int MAX_PAGES = 3;
     private static final ExecutorService NETWORK_EXECUTOR = Executors.newCachedThreadPool();
-    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    /** Créé à la demande : la classe reste chargeable hors Android (tests JVM). */
+    private static volatile Handler mainHandler;
+
+    private static Handler mainHandler() {
+        Handler h = mainHandler;
+        if (h == null) {
+            synchronized (Open5eSpellImporter.class) {
+                if (mainHandler == null) mainHandler = new Handler(Looper.getMainLooper());
+                h = mainHandler;
+            }
+        }
+        return h;
+    }
 
     public static final class SpellEntry {
         public final String slug;
@@ -56,6 +68,7 @@ public final class Open5eSpellImporter {
         public final String higherLevel;
         public final String description;
         public final Map<String, String> allApiFields;
+        /** Conservé pour compatibilité ; vide depuis le lot 2 (non affiché, coûteux en mémoire). */
         public final String rawJson;
 
         public SpellEntry(
@@ -82,26 +95,26 @@ public final class Open5eSpellImporter {
                 Map<String, String> allApiFields,
                 String rawJson
         ) {
-            this.slug = slug != null ? slug : "";
-            this.name = name != null ? name : "";
-            this.level = Math.max(0, level);
-            this.levelLabel = levelLabel != null ? levelLabel : "";
-            this.school = school != null ? school : "";
-            this.castingTime = castingTime != null ? castingTime : "";
-            this.range = range != null ? range : "";
-            this.components = components != null ? components : "";
-            this.material = material != null ? material : "";
-            this.duration = duration != null ? duration : "";
+            this.slug = slug != null ? slug.trim() : "";
+            this.name = name != null ? name.trim() : "";
+            this.level = Math.max(0, Math.min(9, level));
+            this.levelLabel = levelLabel != null ? levelLabel.trim() : "";
+            this.school = school != null ? school.trim() : "";
+            this.castingTime = castingTime != null ? castingTime.trim() : "";
+            this.range = range != null ? range.trim() : "";
+            this.components = components != null ? components.trim() : "";
+            this.material = material != null ? material.trim() : "";
+            this.duration = duration != null ? duration.trim() : "";
             this.concentration = concentration;
             this.ritual = ritual;
-            this.classes = classes != null ? classes : "";
-            this.archetype = archetype != null ? archetype : "";
-            this.circles = circles != null ? circles : "";
-            this.savingThrowAbility = savingThrowAbility != null ? savingThrowAbility : "";
-            this.damageType = damageType != null ? damageType : "";
-            this.sourceBook = sourceBook != null ? sourceBook : "";
-            this.higherLevel = higherLevel != null ? higherLevel : "";
-            this.description = description != null ? description : "";
+            this.classes = classes != null ? classes.trim() : "";
+            this.archetype = archetype != null ? archetype.trim() : "";
+            this.circles = circles != null ? circles.trim() : "";
+            this.savingThrowAbility = savingThrowAbility != null ? savingThrowAbility.trim() : "";
+            this.damageType = damageType != null ? damageType.trim() : "";
+            this.sourceBook = sourceBook != null ? sourceBook.trim() : "";
+            this.higherLevel = higherLevel != null ? higherLevel.trim() : "";
+            this.description = description != null ? description.trim() : "";
             this.allApiFields = allApiFields != null ? allApiFields : new LinkedHashMap<>();
             this.rawJson = rawJson != null ? rawJson : "";
         }
@@ -137,15 +150,19 @@ public final class Open5eSpellImporter {
                 if (sb.length() > 0) sb.append("\n\n");
                 sb.append("Aux niveaux supérieurs : ").append(higherLevel.trim());
             }
-            if (!allApiFields.isEmpty()) {
-                if (sb.length() > 0) sb.append("\n\n--- Données brutes API Open5e ---\n");
-                for (Map.Entry<String, String> entry : allApiFields.entrySet()) {
-                    String k = entry.getKey();
-                    if ("desc".equals(k) || "description".equals(k) || "higher_level".equals(k)) {
-                        continue;
-                    }
-                    sb.append(k).append(" : ").append(entry.getValue()).append("\n");
+            StringBuilder raw = new StringBuilder();
+            for (Map.Entry<String, String> entry : allApiFields.entrySet()) {
+                String k = entry.getKey();
+                String v = entry.getValue();
+                if (k == null || v == null || v.trim().isEmpty()) continue;
+                if ("desc".equals(k) || "description".equals(k) || "higher_level".equals(k)) {
+                    continue;
                 }
+                raw.append(k).append(" : ").append(v.trim()).append("\n");
+            }
+            if (raw.length() > 0) {
+                if (sb.length() > 0) sb.append("\n\n");
+                sb.append("--- Données brutes API Open5e ---\n").append(raw);
             }
             return sb.toString().trim();
         }
@@ -158,116 +175,155 @@ public final class Open5eSpellImporter {
 
     private Open5eSpellImporter() {}
 
+    public static boolean isValidSpell(SpellEntry sp) {
+        return sp != null && sp.name != null && !sp.name.trim().isEmpty();
+    }
+
     public static void searchSpellsAsync(String query, ImportCallback callback) {
-        NETWORK_EXECUTOR.execute(() -> {
+        searchSpellsCancellable(query, callback);
+    }
+
+    /**
+     * Recherche en arrière-plan, résultat livré sur le thread principal. Le {@link Future} permet
+     * d'annuler une recherche devenue obsolète ({@code cancel(true)}) : le rappel n'est alors pas appelé.
+     */
+    public static Future<?> searchSpellsCancellable(String query, ImportCallback callback) {
+        final Future<?>[] self = new Future<?>[1];
+        Runnable task = () -> {
             try {
                 List<SpellEntry> results = searchSpells(query);
+                if (Thread.currentThread().isInterrupted()) return;
                 if (callback != null) {
-                    MAIN_HANDLER.post(() -> callback.onSuccess(results));
+                    mainHandler().post(() -> {
+                        Future<?> f = self[0];
+                        if (f == null || !f.isCancelled()) callback.onSuccess(results);
+                    });
                 }
             } catch (Exception e) {
+                if (Thread.currentThread().isInterrupted()) return;
                 String msg = (e.getMessage() != null && !e.getMessage().trim().isEmpty())
                         ? e.getMessage().trim()
                         : "Erreur de connexion à Open5e";
+                AppDiagnostics.recordNetworkError("Recherche Open5e", msg);
                 if (callback != null) {
-                    MAIN_HANDLER.post(() -> callback.onError(msg));
+                    mainHandler().post(() -> {
+                        Future<?> f = self[0];
+                        if (f == null || !f.isCancelled()) callback.onError(msg);
+                    });
                 }
             }
-        });
+        };
+        self[0] = NETWORK_EXECUTOR.submit(task);
+        return self[0];
     }
 
     public static List<SpellEntry> searchSpells(String query) throws IOException, JSONException {
         String trimmed = query != null ? query.trim() : "";
         String encoded = URLEncoder.encode(trimmed, StandardCharsets.UTF_8.name());
-        String urlStr = trimmed.isEmpty()
+        String nextUrl = trimmed.isEmpty()
                 ? SPELLS_ENDPOINT + "?limit=50"
                 : SPELLS_ENDPOINT + "?search=" + encoded + "&limit=50";
 
-        String rawJson = httpGet(urlStr);
-        JSONObject root = new JSONObject(rawJson);
-        JSONArray results = root.optJSONArray("results");
         List<SpellEntry> spells = new ArrayList<>();
+        int pages = 0;
 
-        if (results == null) {
-            return spells;
-        }
+        while (nextUrl != null && !nextUrl.trim().isEmpty() && pages < MAX_PAGES) {
+            String rawJson = httpGet(nextUrl);
+            JSONObject root = new JSONObject(rawJson);
+            JSONArray results = root.optJSONArray("results");
 
-        for (int i = 0; i < results.length(); i++) {
-            JSONObject item = results.optJSONObject(i);
-            if (item == null) continue;
+            if (results != null) {
+                for (int i = 0; i < results.length(); i++) {
+                    JSONObject item = results.optJSONObject(i);
+                    if (item == null) continue;
 
-            String name = item.optString("name", "").trim();
-            if (name.isEmpty()) continue;
+                    String name = safeOptString(item, "name", "");
+                    if (name.isEmpty()) continue;
 
-            Map<String, String> flattened = flattenJsonObject(item);
-            int level = parseSpellLevel(item);
-            String levelLabel = firstNonEmpty(
-                    item.optString("level", ""),
-                    item.optString("spell_level", "")
-            );
-            String slug = item.optString("slug", "").trim();
-            String school = item.optString("school", "").trim();
-            String castingTime = firstNonEmpty(
-                    item.optString("casting_time", ""),
-                    item.optString("castingTime", "")
-            );
-            String range = item.optString("range", "").trim();
-            String components = item.optString("components", "").trim();
-            String material = item.optString("material", "").trim();
-            String duration = item.optString("duration", "").trim();
-            boolean concentration = parseBooleanFlag(item, "concentration");
-            boolean ritual = parseBooleanFlag(item, "ritual");
-            String classes = firstNonEmpty(
-                    item.optString("dnd_class", ""),
-                    item.optString("classes", "")
-            );
-            String archetype = item.optString("archetype", "").trim();
-            String circles = item.optString("circles", "").trim();
-            String savingThrowAbility = firstNonEmpty(
-                    item.optString("saving_throw_ability", ""),
-                    item.optString("spell_save_ability", "")
-            );
-            String damageType = item.optString("damage_type", "").trim();
-            String sourceBook = firstNonEmpty(
-                    item.optString("document__title", ""),
-                    item.optString("document__slug", "")
-            );
-            String higherLevel = cleanMarkdown(firstNonEmpty(
-                    item.optString("higher_level", ""),
-                    item.optString("higherLevel", "")
-            ));
-            String description = cleanMarkdown(firstNonEmpty(
-                    item.optString("desc", ""),
-                    item.optString("description", "")
-            ));
+                    Map<String, String> flattened = flattenJsonObject(item);
+                    int level = parseSpellLevel(item);
+                    String levelLabel = firstNonEmpty(
+                            safeOptString(item, "level", ""),
+                            safeOptString(item, "spell_level", "")
+                    );
+                    String slug = safeOptString(item, "slug", "");
+                    String school = safeOptString(item, "school", "");
+                    String castingTime = firstNonEmpty(
+                            safeOptString(item, "casting_time", ""),
+                            safeOptString(item, "castingTime", "")
+                    );
+                    String range = safeOptString(item, "range", "");
+                    String components = safeOptString(item, "components", "");
+                    String material = safeOptString(item, "material", "");
+                    String duration = safeOptString(item, "duration", "");
+                    boolean concentration = parseBooleanFlag(item, "concentration");
+                    boolean ritual = parseBooleanFlag(item, "ritual");
+                    String classes = firstNonEmpty(
+                            safeOptString(item, "dnd_class", ""),
+                            safeOptString(item, "classes", "")
+                    );
+                    String archetype = safeOptString(item, "archetype", "");
+                    String circles = safeOptString(item, "circles", "");
+                    String savingThrowAbility = firstNonEmpty(
+                            safeOptString(item, "saving_throw_ability", ""),
+                            safeOptString(item, "spell_save_ability", "")
+                    );
+                    String damageType = safeOptString(item, "damage_type", "");
+                    String sourceBook = firstNonEmpty(
+                            safeOptString(item, "document__title", ""),
+                            safeOptString(item, "document__slug", "")
+                    );
+                    String higherLevel = cleanMarkdown(firstNonEmpty(
+                            safeOptString(item, "higher_level", ""),
+                            safeOptString(item, "higherLevel", "")
+                    ));
+                    String description = cleanMarkdown(firstNonEmpty(
+                            safeOptString(item, "desc", ""),
+                            safeOptString(item, "description", "")
+                    ));
 
-            spells.add(new SpellEntry(
-                    slug,
-                    name,
-                    level,
-                    levelLabel,
-                    school,
-                    castingTime,
-                    range,
-                    components,
-                    material,
-                    duration,
-                    concentration,
-                    ritual,
-                    classes,
-                    archetype,
-                    circles,
-                    savingThrowAbility,
-                    damageType,
-                    sourceBook,
-                    higherLevel,
-                    description,
-                    flattened,
-                    item.toString()
-            ));
+                    SpellEntry entry = new SpellEntry(
+                            slug,
+                            name,
+                            level,
+                            levelLabel,
+                            school,
+                            castingTime,
+                            range,
+                            components,
+                            material,
+                            duration,
+                            concentration,
+                            ritual,
+                            classes,
+                            archetype,
+                            circles,
+                            savingThrowAbility,
+                            damageType,
+                            sourceBook,
+                            higherLevel,
+                            description,
+                            flattened,
+                            "" // rawJson non conservé : jamais affiché, doublait la mémoire de chaque sort
+                    );
+                    if (isValidSpell(entry)) {
+                        spells.add(entry);
+                    }
+                }
+            }
+
+            String next = safeOptString(root, "next", "");
+            nextUrl = (next.isEmpty() || "null".equalsIgnoreCase(next)) ? null : next;
+            pages++;
         }
 
         return spells;
+    }
+
+    static String safeOptString(JSONObject obj, String key, String fallback) {
+        if (obj == null || !obj.has(key) || obj.isNull(key)) return fallback;
+        String v = obj.optString(key, fallback);
+        return v == null ? fallback : v.trim();
     }
 
     private static Map<String, String> flattenJsonObject(JSONObject obj) {
@@ -299,14 +355,14 @@ public final class Open5eSpellImporter {
             if (item.has(key) && !item.isNull(key)) {
                 Object raw = item.opt(key);
                 if (raw instanceof Number) {
-                    return Math.max(0, ((Number) raw).intValue());
+                    return Math.max(0, Math.min(9, ((Number) raw).intValue()));
                 }
                 String text = String.valueOf(raw).trim().toLowerCase(Locale.ROOT);
                 if (text.contains("cantrip") || text.contains("tour")) {
                     return 0;
                 }
                 int parsed = parseLevelFromText(text);
-                if (parsed >= 0) return parsed;
+                if (parsed >= 0) return Math.min(9, parsed);
             }
         }
         return 0;
@@ -348,7 +404,7 @@ public final class Open5eSpellImporter {
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);
             conn.setRequestProperty("Accept", "application/json");
-            conn.setRequestProperty("User-Agent", "VTTVaultAndroid/1.0");
+            conn.setRequestProperty("User-Agent", "DnDSheetAndroid/1.0");
 
             int code = conn.getResponseCode();
             InputStream stream = (code >= 200 && code < 300)
@@ -359,19 +415,11 @@ public final class Open5eSpellImporter {
                 throw new IOException("Code HTTP " + code);
             }
 
-            StringBuilder sb = new StringBuilder();
-            try (BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(stream, StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    sb.append(line).append('\n');
-                }
-            }
-
+            String body = NetIO.readBounded(stream, NetIO.MAX_RESPONSE_CHARS);
             if (code < 200 || code >= 300) {
-                throw new IOException("HTTP " + code + " : " + sb.toString().trim());
+                throw new IOException("HTTP " + code + " : " + NetIO.snippet(body));
             }
-            return sb.toString();
+            return body;
         } finally {
             if (conn != null) {
                 conn.disconnect();
