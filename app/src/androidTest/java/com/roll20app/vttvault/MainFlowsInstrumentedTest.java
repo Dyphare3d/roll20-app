@@ -328,12 +328,6 @@ public class MainFlowsInstrumentedTest {
         assertEquals(1, round.get());
     }
 
-    private static Object field(MainActivity a, String name) throws Exception {
-        java.lang.reflect.Field f = MainActivity.class.getDeclaredField(name);
-        f.setAccessible(true);
-        return f.get(a);
-    }
-
     private static void invoke(MainActivity a, String method) throws Exception {
         java.lang.reflect.Method m = MainActivity.class.getDeclaredMethod(method);
         m.setAccessible(true);
@@ -354,14 +348,14 @@ public class MainFlowsInstrumentedTest {
                 saved.set(new java.util.ArrayList<>(s.conditions));
                 s.conditions.clear();
                 invoke(a, "refreshStatusBand");
-                badgeNone.set(((View) field(a, "btnEffectsBadge")).getVisibility());
+                badgeNone.set(((View) a.combatTab.btnEffectsBadge).getVisibility());
                 s.conditions.add("POISONED");
                 s.conditions.add("PRONE");
                 invoke(a, "refreshStatusBand");
-                android.widget.Button badge = (android.widget.Button) field(a, "btnEffectsBadge");
+                android.widget.Button badge = a.combatTab.btnEffectsBadge;
                 badgeWith.set(badge.getVisibility());
                 badgeText.set(badge.getText().toString());
-                listWith.set(((View) field(a, "conditionsScroll")).getVisibility());
+                listWith.set(((View) a.combatTab.conditionsScroll).getVisibility());
                 badge.performClick();
             } catch (Exception e) {
                 throw new AssertionError(e);
@@ -405,5 +399,29 @@ public class MainFlowsInstrumentedTest {
             }
         });
         return n.get();
+    }
+    /** Épuration : identité sur l'onglet Stats seulement, pas de doublon dés / compendium dans l'en-tête, niveaux vides masqués. */
+    @Test
+    public void declutter_identityOnlyOnStats_noDuplicateHeaderShortcuts() {
+        AtomicInteger onCombat = new AtomicInteger(-1);
+        AtomicInteger onStats = new AtomicInteger(-1);
+        AtomicInteger hasDuplicates = new AtomicInteger(-1);
+        AtomicInteger emptyLevel9 = new AtomicInteger(-1);
+        scenario.onActivity(a -> {
+            a.switchMobileTab("combat");
+            onCombat.set(a.identityBlock.getVisibility());
+            a.switchMobileTab("stats");
+            onStats.set(a.identityBlock.getVisibility());
+            hasDuplicates.set(a.headerActionButtons.containsKey("dice") || a.headerActionButtons.containsKey("comp") ? 1 : 0);
+            a.currentCharacter.spellSlotsMax[8] = 0;
+            a.currentCharacter.spellSlotsUsed[8] = 0;
+            a.spellsTab.showAllSlotLevels = false;
+            a.spellsTab.refreshSlotCells();
+            emptyLevel9.set(a.spellsTab.slotCells[8].getVisibility());
+        });
+        assertEquals(View.GONE, onCombat.get());
+        assertEquals(View.VISIBLE, onStats.get());
+        assertEquals(0, hasDuplicates.get());
+        assertEquals(View.GONE, emptyLevel9.get());
     }
 }

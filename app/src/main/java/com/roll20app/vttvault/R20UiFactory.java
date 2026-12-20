@@ -19,6 +19,26 @@ import java.util.function.Consumer;
 
 public final class R20UiFactory {
 
+    /** Bouton texte discret pour replier / déplier une longue liste (cible tactile ≥ 48 dp). */
+    public static Button createFoldToggle(Context ctx, String label, Runnable onClick) {
+        Button b = new Button(ctx);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setTextSize(12.5f);
+        b.setTypeface(null, Typeface.BOLD);
+        b.setTextColor(COLOR_R20_RED);
+        b.setBackground(roundedBox(ctx, 0xFFFFF7F7, 0xFFFCA5A5, 1, 8));
+        b.setMinHeight(dp(ctx, DisplayProfile.MIN_TOUCH_DP));
+        b.setMinimumHeight(dp(ctx, DisplayProfile.MIN_TOUCH_DP));
+        b.setOnClickListener(v -> onClick.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(ctx, 4);
+        lp.bottomMargin = dp(ctx, 4);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
     public static final int COLOR_BG_DARK = 0xFF09090B;
     public static final int COLOR_HEADER_DARK = 0xFF18181B;
     public static final int COLOR_PAPER = 0xFFFAF9F6;

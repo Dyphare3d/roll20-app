@@ -21,7 +21,10 @@ public final class UiOptions {
         INITIATIVE("Tracker d'initiative", true),
         DETAILED_PURSE("Bourse multi-devises détaillée (PC / PA / PE / PO / PP)", true),
         TECH_BADGES("Badges techniques (Rituel / Concentration / Source / Composantes)", true),
-        QUICK_VIEW("Mode Table / Lecture rapide", true);
+        QUICK_VIEW("Mode Table / Lecture rapide", true),
+        HEADER_ACTIONS("Barre de raccourcis en haut (repos, initiative, carnet…)", true),
+        COLLAPSE_LONG_LISTS("Replier les longues listes (inventaire, sorts)", true),
+        IDENTITY_ON_ALL_TABS("Bloc d'identité (nom, classe, XP) sur tous les onglets", false);
 
         public final String label;
         public final boolean defaultValue;

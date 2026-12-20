@@ -1,6 +1,5 @@
 <resources>
     <string name="app_name">D&amp;D Sheet</string>
-    <string name="brand_subtitle">FICHE D&amp;D 5e</string>
 
     <!-- Barre de navigation inférieure -->
     <string name="nav_stats">📊\nStats</string>
@@ -11,10 +10,8 @@
     <string name="nav_dice">🎲\nDés</string>
 
     <!-- Actions rapides de l'en-tête (descriptions d'accessibilité) -->
-    <string name="action_dice">Lanceur de dés</string>
     <string name="action_short_rest">Repos court</string>
     <string name="action_long_rest">Repos long</string>
-    <string name="action_compendium">Compendium</string>
     <string name="action_quick_view">Lecture rapide</string>
     <string name="action_initiative">Initiative</string>
     <string name="action_notebook">Carnet de session</string>
