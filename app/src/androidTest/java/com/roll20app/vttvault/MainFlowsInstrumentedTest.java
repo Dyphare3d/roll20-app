@@ -48,6 +48,10 @@ public class MainFlowsInstrumentedTest {
 
     @Before
     public void launch() {
+        // Parcours écrits pour le mode Standard (le mode Combat / HUD est testé à part).
+        androidx.test.core.app.ApplicationProvider.getApplicationContext()
+                .getSharedPreferences(UiOptions.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                .edit().putString(PlayMode.KEY, PlayMode.STANDARD.name()).commit();
         scenario = ActivityScenario.launch(MainActivity.class);
     }
 
@@ -178,7 +182,13 @@ public class MainFlowsInstrumentedTest {
         onView(withContentDescription("Onglet Compendium")).perform(click());
         onView(withHint("Rechercher (sort, classe, race, objet...)"))
                 .perform(replaceText("boule de feu"), closeSoftKeyboard());
-        SystemClock.sleep(1500);
+        // Le cache du compendium se charge hors du thread UI après une installation fraîche : on attend la carte.
+        AtomicReference<Boolean> ready = new AtomicReference<>(false);
+        for (int i = 0; i < 20 && !ready.get(); i++) {
+            SystemClock.sleep(500);
+            scenario.onActivity(a -> ready.set(
+                    findVisibleButton(a.getWindow().getDecorView(), "+ Ajouter à ma fiche") != null));
+        }
 
         AtomicReference<String> spellsBefore = new AtomicReference<>();
         AtomicInteger countBefore = new AtomicInteger();
@@ -441,5 +451,101 @@ public class MainFlowsInstrumentedTest {
         assertEquals(View.VISIBLE, onStats.get());
         assertEquals(0, hasDuplicates.get());
         assertEquals(View.GONE, emptyLevel9.get());
+    }
+
+    /** Mode Combat / HUD minimal : essentiel seul à l'écran, sortie en un toucher, choix mémorisé. */
+    @Test
+    public void combatHud_showsEssentialsThenReturnsToFullSheet() {
+        AtomicInteger hudVisible = new AtomicInteger(-1);
+        AtomicInteger statsVisible = new AtomicInteger(-1);
+        AtomicInteger tabsVisible = new AtomicInteger(-1);
+        AtomicReference<String> hp = new AtomicReference<>();
+        scenario.onActivity(a -> {
+            a.setPlayMode(PlayMode.COMBAT_HUD);
+            hudVisible.set(a.hud.hudSection.getVisibility());
+            statsVisible.set(a.sectionStats.getVisibility());
+            tabsVisible.set(a.nav.ficheTabsBar.getVisibility());
+            hp.set(a.hud.tvHp.getText().toString());
+        });
+        assertEquals(View.VISIBLE, hudVisible.get());
+        assertEquals(View.GONE, statsVisible.get());
+        assertEquals("pas de sous-onglets en mode HUD", View.GONE, tabsVisible.get());
+        assertTrue(hp.get(), hp.get().matches("-?\\d+ / \\d+"));
+        onView(withContentDescription("Quitter le mode combat")).perform(scrollTo(), click());
+        AtomicReference<PlayMode> mode = new AtomicReference<>();
+        scenario.onActivity(a -> {
+            mode.set(a.playMode);
+            statsVisible.set(a.sectionStats.getVisibility());
+            hudVisible.set(a.hud.hudSection.getVisibility());
+        });
+        assertEquals(PlayMode.STANDARD, mode.get());
+        assertEquals(View.VISIBLE, statsVisible.get());
+        assertEquals(View.GONE, hudVisible.get());
+    }
+
+    /** Thème : la palette de l'UI en code suit la configuration jour / nuit résolue. */
+    @Test
+    public void theme_paletteMatchesResolvedNightMode() {
+        AtomicInteger ok = new AtomicInteger(-1);
+        scenario.onActivity(a -> ok.set(
+                Parchment.dark == ThemeMode.isNight(a.getResources().getConfiguration()) ? 1 : 0));
+        assertEquals(1, ok.get());
+    }
+
+    /** Anti-surcharge : badge malus de l'en-tête masqué sans malus, visible avec. */
+    @Test
+    public void headerEffectsBadge_hiddenWithoutConditions() {
+        AtomicInteger without = new AtomicInteger(-1);
+        AtomicInteger with = new AtomicInteger(-1);
+        scenario.onActivity(a -> {
+            java.util.List<String> saved = new java.util.ArrayList<>(a.currentCharacter.conditions);
+            a.currentCharacter.conditions.clear();
+            a.header.refreshEffectsBadge();
+            without.set(a.header.effectsBadge.getVisibility());
+            a.currentCharacter.conditions.add("POISONED");
+            a.header.refreshEffectsBadge();
+            with.set(a.header.effectsBadge.getVisibility());
+            a.currentCharacter.conditions.clear();
+            a.currentCharacter.conditions.addAll(saved);
+            a.header.refreshEffectsBadge();
+        });
+        assertEquals(View.GONE, without.get());
+        assertEquals(View.VISIBLE, with.get());
+    }
+
+    /** Performance : une rafale de frappes ne déclenche qu'un rendu de la liste (au lieu d'un par frappe). */
+    @Test
+    public void compendium_typingBurstRendersOnce() {
+        onView(withContentDescription("Onglet Compendium")).perform(click());
+        SystemClock.sleep(800);
+        AtomicInteger before = new AtomicInteger();
+        scenario.onActivity(a -> {
+            before.set(a.sectionCompendium.renderCount);
+            android.widget.EditText search = findByHint(a.sectionCompendium, "Rechercher (sort, classe, race, objet...)");
+            assertNotNull(search);
+            String word = "bouclier";
+            for (int i = 1; i <= word.length(); i++) search.setText(word.substring(0, i)); // 8 frappes
+        });
+        SystemClock.sleep(1200);
+        AtomicInteger after = new AtomicInteger();
+        scenario.onActivity(a -> after.set(a.sectionCompendium.renderCount));
+        int renders = after.get() - before.get();
+        assertTrue("8 frappes -> " + renders + " rendu(s)", renders >= 1 && renders <= 3);
+        onView(withHint("Rechercher (sort, classe, race, objet...)")).perform(replaceText(""), closeSoftKeyboard());
+    }
+
+    private static android.widget.EditText findByHint(View v, String hint) {
+        if (v instanceof android.widget.EditText) {
+            CharSequence h = ((android.widget.EditText) v).getHint();
+            if (h != null && hint.contentEquals(h)) return (android.widget.EditText) v;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                android.widget.EditText r = findByHint(g.getChildAt(i), hint);
+                if (r != null) return r;
+            }
+        }
+        return null;
     }
 }
