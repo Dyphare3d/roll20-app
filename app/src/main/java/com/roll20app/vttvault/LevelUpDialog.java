@@ -187,7 +187,7 @@ public class LevelUpDialog {
 
         tvMulticlassWarning = new TextView(context);
         tvMulticlassWarning.setTextSize(11f);
-        tvMulticlassWarning.setTextColor(0xFFB45309);
+        tvMulticlassWarning.setTextColor(Parchment.GOLD_INK);
         tvMulticlassWarning.setPadding(0, 0, 0, R20UiFactory.dp(context, 4));
         classBox.addView(tvMulticlassWarning);
 
@@ -208,7 +208,7 @@ public class LevelUpDialog {
         classBox.addView(tvSubclassInfo);
 
         btnCorrectSubclass = R20UiFactory.createPillButton(context, "✎ Corriger la sous-classe verrouillée",
-                0xFFFEF3C7, 0xFF92400E, 0xFFF59E0B);
+                Parchment.GOLD_TINT, Parchment.GOLD_INK, Parchment.GOLD_BORDER);
         btnCorrectSubclass.setTextSize(11f);
         btnCorrectSubclass.setVisibility(View.GONE);
         btnCorrectSubclass.setOnClickListener(v -> confirmSubclassCorrection());
@@ -510,7 +510,7 @@ public class LevelUpDialog {
                     .append(nextClassLvl).append(" sont chargées automatiquement.");
         } else if (subclassCorrection) {
             sb.append("✎ Correction : « ").append(existing).append(" » sera remplacée. Les capacités déjà sur la fiche ne sont pas retirées.");
-            color = 0xFFB45309;
+            color = Parchment.GOLD_INK;
         } else if (nextClassLvl < unlock) {
             sb.append("Sous-classe de ").append(selectedClass).append(" : choix au niveau ").append(unlock)
                     .append(" de classe (ce niveau : ").append(nextClassLvl).append(").");
@@ -521,7 +521,7 @@ public class LevelUpDialog {
         } else {
             sb.append("⚠️ Rattrapage : la sous-classe aurait dû être choisie au niveau ").append(unlock)
                     .append(". Les capacités des niveaux ").append(unlock).append(" à ").append(nextClassLvl).append(" seront proposées.");
-            color = 0xFFB45309;
+            color = Parchment.GOLD_INK;
         }
         String chosen = selectedSubclassName();
         Dnd5eCompendium.SubclassDefinition sd = Dnd5eCompendium.getSubclassDef(selectedClass, chosen);

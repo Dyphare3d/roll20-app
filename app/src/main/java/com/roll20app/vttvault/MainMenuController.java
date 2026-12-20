@@ -41,6 +41,9 @@ final class MainMenuController {
             game.add(new MenuItem("↩️ Annuler la dernière montée de niveau (" + a.currentCharacter.getLevelSnapshotCount()
                     + "/" + CharacterSheet.LEVEL_SNAPSHOT_MAX + ")", a::confirmUndoLevelUp));
         }
+        game.add(a.playMode == PlayMode.COMBAT_HUD
+                ? new MenuItem("📋 Quitter le mode Combat (fiche complète)", () -> a.setPlayMode(PlayMode.STANDARD))
+                : new MenuItem("⚔️ Mode Combat — HUD minimal", () -> a.setPlayMode(PlayMode.COMBAT_HUD)));
         game.add(new MenuItem(EffectsDialogs.PANEL_TITLE + " (conditions, concentration, résistances)",
                 () -> EffectsDialogs.showEffectsPanel(a, a.currentCharacter, a::refreshAfterSession)));
         game.add(new MenuItem("📖 Changer les sorts préparés", () -> SessionDialogs.showPreparedSpellsPicker(a, a.currentCharacter, () -> {
@@ -98,7 +101,7 @@ final class MainMenuController {
 
         List<MenuItem> opts = new ArrayList<>();
         opts.add(new MenuItem(EffectsDialogs.OPTIONS_TITLE + " (afficher / masquer)", a::openUiOptions));
-        opts.add(new MenuItem("🎨 Profil d'affichage (Compact / Confort / Contraste)",
+        opts.add(new MenuItem("🔠 Densité d'affichage (Compact / Confort / Texte agrandi)",
                 () -> ExtensionDialogs.showDisplayProfilePicker(a, a::flushPendingSave)));
         opts.add(new MenuItem("🩺 État de l'app (diagnostics)",
                 () -> SessionDialogs.showDiagnostics(a, a.compendiumBundle, a.sectionCompendium, a.savedCharacters.size())));

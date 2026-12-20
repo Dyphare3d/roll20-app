@@ -53,6 +53,14 @@ public class CompendiumTabView extends ScrollView {
 
     private static final int MAX_RENDERED = 150;
     private static final long SEARCH_DEBOUNCE_MS = 350;
+    /** Rendu local regroupé : une seule passe filtre + cartes par rafale de frappes. */
+    static final long LOCAL_RENDER_DELAY_MS = 120;
+    /** Nombre de rendus de liste (diagnostic de performance, lu par les tests instrumentés). */
+    int renderCount = 0;
+    private final Runnable localRender = () -> {
+        renderList();
+        persistState();
+    };
     private static final int MIN_REMOTE_QUERY = 3;
 
     private final OnSpellAddedListener onSpellAddedListener;
@@ -196,7 +204,7 @@ public class CompendiumTabView extends ScrollView {
         root.addView(searchBar);
 
         tvStatus = new TextView(context);
-        tvStatus.setTextColor(0xFFFBBF24);
+        tvStatus.setTextColor(Parchment.GOLD_INK);
         tvStatus.setTextSize(11f);
         tvStatus.setVisibility(View.GONE);
         tvStatus.setPadding(0, R20UiFactory.dp(context, 4), 0, 0);
@@ -207,8 +215,9 @@ public class CompendiumTabView extends ScrollView {
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
                 if (suppressWatcher) return;
                 searchQuery = s != null ? s.toString() : "";
-                renderList();
-                persistState();
+                // Une frappe = un report du rendu : « boule de feu » (12 frappes) = 1 rendu au lieu de 12.
+                uiHandler.removeCallbacks(localRender);
+                uiHandler.postDelayed(localRender, LOCAL_RENDER_DELAY_MS);
                 scheduleRemoteSearch();
             }
             @Override public void afterTextChanged(Editable s) {}
@@ -892,6 +901,7 @@ public class CompendiumTabView extends ScrollView {
     @Override
     protected void onDetachedFromWindow() {
         if (pendingDebounce != null) uiHandler.removeCallbacks(pendingDebounce);
+        uiHandler.removeCallbacks(localRender);
         cancelRemoteSearch();
         super.onDetachedFromWindow();
     }
@@ -1135,7 +1145,11 @@ public class CompendiumTabView extends ScrollView {
             return;
         }
         listDirty = false;
-        showTechBadges = UiOptions.load(getContext()).isEnabled(UiOptions.Flag.TECH_BADGES);
+        long t0 = System.nanoTime();
+        renderCount++;
+        // Une seule préférence lue (et non toutes les options) à chaque rendu.
+        showTechBadges = getContext().getSharedPreferences(UiOptions.PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(UiOptions.Flag.TECH_BADGES.prefKey(), UiOptions.Flag.TECH_BADGES.defaultValue);
         listContainer.removeAllViews();
         List<CompendiumRepository.Entry> all = allEntries();
         List<CompendiumRepository.Entry> visible = CompendiumRepository.filterAdvanced(
@@ -1158,6 +1172,8 @@ public class CompendiumTabView extends ScrollView {
             more.setPadding(0, pad, 0, pad);
             listContainer.addView(more);
         }
+        android.util.Log.i("VTTPerf", "compendium : " + rendered + " carte(s) / " + visible.size()
+                + " en " + ((System.nanoTime() - t0) / 1_000_000) + " ms");
     }
 
     private LinearLayout.LayoutParams cardLp() {
@@ -1176,7 +1192,7 @@ public class CompendiumTabView extends ScrollView {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(pad, pad, pad, pad);
-        card.setBackground(R20UiFactory.roundedBox(ctx, Parchment.CARD, fav ? 0xFFD4A017 : Parchment.BORDER, 1, 10));
+        card.setBackground(R20UiFactory.roundedBox(ctx, Parchment.CARD, fav ? Parchment.STAR : Parchment.BORDER, 1, 10));
 
         LinearLayout titleRow = new LinearLayout(ctx);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1189,7 +1205,7 @@ public class CompendiumTabView extends ScrollView {
         titleRow.addView(tvTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         Button star = R20UiFactory.createPillButton(ctx, fav ? "★" : "☆", Color.TRANSPARENT,
-                fav ? 0xFFD4A017 : Parchment.HINT, Color.TRANSPARENT);
+                fav ? Parchment.STAR : Parchment.HINT, Color.TRANSPARENT);
         star.setTextSize(16f);
         star.setContentDescription(fav ? "Retirer des favoris" : "Épingler en favori");
         star.setOnClickListener(v -> {
@@ -1207,8 +1223,8 @@ public class CompendiumTabView extends ScrollView {
         tvOrigin.setText(origin.label);
         tvOrigin.setTextSize(10f);
         tvOrigin.setTypeface(null, Typeface.BOLD);
-        tvOrigin.setTextColor(origin == CompendiumRepository.Origin.HOMEBREW ? 0xFFC4B5FD
-                : origin == CompendiumRepository.Origin.OPEN5E ? 0xFF7DD3FC
+        tvOrigin.setTextColor(origin == CompendiumRepository.Origin.HOMEBREW ? Parchment.MAGIC_INK
+                : origin == CompendiumRepository.Origin.OPEN5E ? Parchment.INFO_INK
                 : origin == CompendiumRepository.Origin.IMPORTED ? Parchment.GREEN : Parchment.MUTED);
         if (showTechBadges && item.category == CompendiumRepository.Category.SPELLS) {
             String badges = (CompendiumRepository.isRitual(item) ? "  • RITUEL" : "")

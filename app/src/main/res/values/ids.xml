@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Marque les champs créés par R20UiFactory.createR20Input (cadre suivi en mode édition / lecture). -->
+    <item name="tag_input_style" type="id" />
+</resources>

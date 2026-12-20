@@ -15,7 +15,9 @@ import java.util.Map;
 public final class UiOptions {
 
     public enum Flag {
-        EFFECTS_PANEL("Badge et panneau « Effets & Malus »", true),
+        EFFECTS_PANEL("Badge « Effets & Malus » dans l'onglet Combat", true),
+        CONDITIONS_TAB("Onglet « Conditions » dédié (barre du bas)", true),
+        HEADER_EFFECTS_BADGE("Badge malus dans l'en-tête (masqué sans malus actif)", true),
         CONDITIONS_ON_SHEET("Afficher la liste des malus sur la fiche", false),
         ADVANCED_DAMAGE("Calculateur dégâts / résistances avancé", true),
         INITIATIVE("Tracker d'initiative", true),

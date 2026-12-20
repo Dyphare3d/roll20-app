@@ -61,6 +61,16 @@ final class HeaderController {
         Parchment.serif(brandTitle);
         row1.addView(brandTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        // Badge malus (option) : masqué tant qu'aucune condition n'est active.
+        effectsBadge = R20UiFactory.createPillButton(a, "", Parchment.GOLD_TINT, Parchment.GOLD_INK, Parchment.GOLD_BORDER);
+        effectsBadge.setMinWidth(0);
+        effectsBadge.setMinimumWidth(R20UiFactory.dp(a, Parchment.TOUCH_DP));
+        effectsBadge.setVisibility(View.GONE);
+        effectsBadge.setOnClickListener(v -> EffectsDialogs.showEffectsPanel(a, a.currentCharacter, a::refreshAfterSession));
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, R20UiFactory.dp(a, Parchment.TOUCH_DP));
+        badgeLp.rightMargin = R20UiFactory.dp(a, 6);
+        row1.addView(effectsBadge, badgeLp);
+
         // Mode édition : icône (✏️ édition / 🔒 lecture), l'état est mémorisé.
         a.btnEditMode = R20UiFactory.createPillButton(a, "✏️", Parchment.CARD, Parchment.INK, Parchment.BORDER);
         a.btnEditMode.setOnClickListener(v -> a.toggleEditMode());
@@ -93,6 +103,11 @@ final class HeaderController {
         btnMenu.setMinWidth(0);
         btnMenu.setMinimumWidth(0);
         btnMenu.setOnClickListener(v -> a.showQuickActionsDialog());
+        // Appui long sur ⋮ : accès direct au panneau Options & Affichage (thème, mode, densité).
+        btnMenu.setOnLongClickListener(v -> {
+            a.openUiOptions();
+            return true;
+        });
         row1.addView(btnMenu, new LinearLayout.LayoutParams(touch, touch));
 
         header.addView(row1);
@@ -108,6 +123,21 @@ final class HeaderController {
     }
 
     TextView avatar;
+    Button effectsBadge;
+
+    /** Badge « ⚠️ N » de l'en-tête : visible seulement avec l'option et au moins un malus actif. */
+    void refreshEffectsBadge() {
+        if (effectsBadge == null) return;
+        int n = a.currentCharacter != null ? a.currentCharacter.conditions.size() : 0;
+        boolean show = n > 0 && a.uiOptions != null && a.uiOptions.isEnabled(UiOptions.Flag.HEADER_EFFECTS_BADGE);
+        effectsBadge.setText(headerBadgeText(n));
+        effectsBadge.setContentDescription(n + " malus actif" + (n > 1 ? "s" : ""));
+        effectsBadge.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    static String headerBadgeText(int conditions) {
+        return conditions > 0 ? "⚠️ " + conditions : "";
+    }
 
     /** Initiales de la fiche courante dans l'avatar. */
     void refreshAvatar() {

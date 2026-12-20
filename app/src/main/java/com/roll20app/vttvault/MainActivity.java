@@ -118,6 +118,9 @@ public class MainActivity extends AppCompatActivity {
     /** Contrôleurs par zone (code extrait de l'activité). */
     final SpellsTabController spellsTab = new SpellsTabController(this);
     final SummaryController summary = new SummaryController(this);
+    /** Mode Combat / HUD minimal (onglet « hud » de la Fiche). */
+    final CombatHudController hud = new CombatHudController(this);
+    PlayMode playMode = PlayMode.STANDARD;
     final NavigationController nav = new NavigationController(this);
     final CombatTabController combatTab = new CombatTabController(this);
     final SheetFileController sheetFiles = new SheetFileController(this);
@@ -136,16 +139,21 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void attachBaseContext(android.content.Context newBase) {
-        // Profil d'affichage (Compact / Confort / Contraste élevé) : échelle de texte.
+        // Thème (Sombre / Clair / Système) : ressources values-night via AppCompat, avant la création.
+        androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(ThemeMode.load(newBase).nightMode);
+        // Profil d'affichage (Compact / Confort / Texte agrandi) : échelle de texte.
         super.attachBaseContext(DisplayProfile.load(newBase).wrap(newBase));
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Palette de l'UI construite en code, alignée sur la configuration jour / nuit résolue.
+        boolean darkTheme = ThemeMode.isNight(getResources().getConfiguration());
+        Parchment.apply(darkTheme);
         EdgeToEdge.enable(
                 this,
-                SystemBarStyle.light(Parchment.BG, Parchment.INK),
-                SystemBarStyle.light(Parchment.CARD, Parchment.INK)
+                darkTheme ? SystemBarStyle.dark(Parchment.BG) : SystemBarStyle.light(Parchment.BG, Parchment.INK),
+                darkTheme ? SystemBarStyle.dark(Parchment.CARD) : SystemBarStyle.light(Parchment.CARD, Parchment.INK)
         );
         super.onCreate(savedInstanceState);
         AppDiagnostics.startupBegin();
@@ -154,9 +162,18 @@ public class MainActivity extends AppCompatActivity {
         diceTray = new DiceTrayDialog(this);
         setupActivityLaunchers();
         uiOptions = UiOptions.load(this);
+        playMode = PlayMode.load(this);
         isEditMode = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_EDIT_MODE, false); // lecture par défaut (maquette)
         DisplayProfile displayProfile = DisplayProfile.load(this);
         R20UiFactory.minTouchTargetDp = displayProfile.minTouchDp;
+        // Décodage JSON des fiches en parallèle de la construction de l'UI (chemin critique raccourci).
+        java.util.concurrent.Future<PreloadedSheets> sheetsPreload = null;
+        final android.content.Context appCtx = getApplicationContext();
+        try {
+            sheetsPreload = backgroundExecutor.submit(() -> readSheets(appCtx));
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            // exécuteur arrêté : lecture synchrone plus bas
+        }
         buildRootLayout();
         styleEditModeButton();
         displayProfile.applyTo(getWindow().getDecorView());
@@ -174,7 +191,15 @@ public class MainActivity extends AppCompatActivity {
                 }
             });
         }
-        loadCharactersFromStorage();
+        PreloadedSheets preloaded = null;
+        if (sheetsPreload != null) {
+            try {
+                preloaded = sheetsPreload.get();
+            } catch (Exception e) {
+                if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            }
+        }
+        if (preloaded != null) applyLoadedSheets(preloaded); else loadCharactersFromStorage();
         AppDiagnostics.startupMark("fiches");
 
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
@@ -186,9 +211,11 @@ public class MainActivity extends AppCompatActivity {
         if (initial == null) {
             initial = CharacterSheet.createEsyPreset();
         }
+        // Options appliquées avant la liaison : les listes (sorts, équipement) ne sont rendues qu'une fois.
+        applyUiOptions();
         loadCharacterIntoUI(initial);
         applyEditModeToSheet();
-        applyUiOptions();
+        if (playMode == PlayMode.COMBAT_HUD) activeMobileTab = CombatHudController.TAB;
         switchMobileTab(activeMobileTab);
         AppDiagnostics.startupMark("liaison fiche");
 
@@ -272,7 +299,7 @@ public class MainActivity extends AppCompatActivity {
 
         LinearLayout paperWrapper = new LinearLayout(this);
         paperWrapper.setOrientation(LinearLayout.VERTICAL);
-        int margin = R20UiFactory.dp(this, Parchment.MARGIN_DP);
+        int margin = R20UiFactory.dp(this, ResponsiveLayout.sideMarginDp(getResources().getConfiguration().screenWidthDp));
         paperWrapper.setPadding(margin, R20UiFactory.dp(this, 12), margin, 0);
         paperWrapper.addView(nav.buildFicheTabs());
 
@@ -380,6 +407,16 @@ public class MainActivity extends AppCompatActivity {
             sectionCombat.setVisibility("combat".equals(tab) ? View.VISIBLE : View.GONE);
             sectionTraits.setVisibility("traits".equals(tab) ? View.VISIBLE : View.GONE);
             sectionSpells.setVisibility("spells".equals(tab) ? View.VISIBLE : View.GONE);
+            boolean onHud = CombatHudController.TAB.equals(tab);
+            // HUD de combat construit à la première ouverture seulement (démarrage plus léger).
+            if (onHud && hud.hudSection == null && sheetContainer != null) {
+                sheetContainer.addView(hud.buildHudSection());
+                applyEditModeRecursive(hud.hudSection, isEditMode);
+            }
+            if (hud.hudSection != null) {
+                hud.hudSection.setVisibility(onHud ? View.VISIBLE : View.GONE);
+                if (onHud) hud.refresh();
+            }
             if (identityBlock != null) {
                 // Champs d'identité détaillés : en mode édition seulement (la carte du Résumé les affiche).
                 boolean everywhere = uiOptions != null && uiOptions.isEnabled(UiOptions.Flag.IDENTITY_ON_ALL_TABS);
@@ -531,12 +568,12 @@ public class MainActivity extends AppCompatActivity {
         boolean active = currentCharacter != null && currentCharacter.inspiration;
         btnInspiration.setBackground(R20UiFactory.roundedBox(
                 this,
-                active ? 0xFFFBBF24 : Parchment.SURFACE,
-                active ? 0xFFD97706 : Parchment.HINT,
+                active ? Parchment.GOLD_TINT : Parchment.SURFACE,
+                active ? Parchment.GOLD_BORDER : Parchment.HINT,
                 2,
                 999
         ));
-        btnInspiration.setTextColor(active ? Parchment.INK : Parchment.HINT);
+        btnInspiration.setTextColor(active ? Parchment.GOLD_INK : Parchment.HINT);
     }
 
     void updateXpBar() {
@@ -793,8 +830,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     void applyEditModeRecursive(View v, boolean enabled) {
-        if (v instanceof EditText || v instanceof CheckBox) {
-            v.setEnabled(enabled);
+        if (v instanceof EditText) {
+            R20UiFactory.styleInputForMode(this, (EditText) v, enabled);
+        } else if (v instanceof CheckBox) {
+            if (v.isEnabled() != enabled) v.setEnabled(enabled);
         } else if (v instanceof ViewGroup) {
             ViewGroup vg = (ViewGroup) v;
             for (int i = 0; i < vg.getChildCount(); i++) {
@@ -877,8 +916,16 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** Applique les options d'affichage (visibilité des éléments optionnels) sans recréer l'écran. */
+    /** Bascule Standard / Combat (HUD minimal) ; mémorisé dans les préférences. */
+    void setPlayMode(PlayMode mode) {
+        playMode = mode != null ? mode : PlayMode.STANDARD;
+        PlayMode.save(this, playMode);
+        switchMobileTab(playMode == PlayMode.COMBAT_HUD ? CombatHudController.TAB : nav.lastFicheTab);
+    }
+
     void applyUiOptions() {
         if (uiOptions == null) uiOptions = new UiOptions();
+        nav.applyOptions(uiOptions);
         if (headerActionBar != null) {
             headerActionBar.setVisibility(EffectsDialogs.visibleIf(uiOptions.isEnabled(UiOptions.Flag.HEADER_ACTIONS)));
         }
@@ -964,18 +1011,38 @@ public class MainActivity extends AppCompatActivity {
         return null;
     }
 
+    /** Fiches lues et décodées (JSON) : produit hors du thread UI au démarrage. */
+    static final class PreloadedSheets {
+        String raw;
+        SheetStorage.ParseResult parsed;
+        Set<String> deletedPresets;
+    }
+
+    /** Lecture + décodage JSON des fiches (sans toucher à l'UI : appelable depuis un exécuteur). */
+    static PreloadedSheets readSheets(android.content.Context ctx) {
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        PreloadedSheets p = new PreloadedSheets();
+        p.raw = prefs.getString(KEY_CHARS, null);
+        p.parsed = SheetStorage.parseSheets(p.raw);
+        p.deletedPresets = new java.util.HashSet<>(prefs.getStringSet(KEY_DELETED_PRESETS, java.util.Collections.emptySet()));
+        return p;
+    }
+
     void loadCharactersFromStorage() {
+        applyLoadedSheets(readSheets(this));
+    }
+
+    void applyLoadedSheets(PreloadedSheets pre) {
         savedCharacters.clear();
-        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        String raw = prefs.getString(KEY_CHARS, null);
+        String raw = pre.raw;
         corruptedSheetsRaw = null;
         skippedSheetEntries = 0;
-        SheetStorage.ParseResult parsed = SheetStorage.parseSheets(raw);
+        SheetStorage.ParseResult parsed = pre.parsed;
         savedCharacters.addAll(parsed.sheets);
         skippedSheetEntries = parsed.skipped; // une fiche illisible ne fait pas perdre les autres
         if (parsed.hasLoss()) corruptedSheetsRaw = raw;
         // Préréglages construits seulement s'ils manquent (évite 3 constructions complètes à chaque démarrage).
-        Set<String> deletedPresets = prefs.getStringSet(KEY_DELETED_PRESETS, java.util.Collections.emptySet());
+        Set<String> deletedPresets = pre.deletedPresets;
         if (findCharacterById("preset_esy") == null && !deletedPresets.contains("preset_esy")) savedCharacters.add(CharacterSheet.createEsyPreset());
         if (findCharacterById("preset_zurvek") == null && !deletedPresets.contains("preset_zurvek")) savedCharacters.add(CharacterSheet.createZurvekPreset());
         if (findCharacterById("preset_maelor") == null && !deletedPresets.contains("preset_maelor")) savedCharacters.add(CharacterSheet.createMaelorPreset());
@@ -1161,7 +1228,7 @@ public class MainActivity extends AppCompatActivity {
                 View v = super.getView(position, convertView, parent);
                 if (v instanceof TextView) {
                     TextView tv = (TextView) v;
-                    tv.setTextColor(Color.WHITE);
+                    tv.setTextColor(Parchment.INK);
                     tv.setTextSize(15f);
                     tv.setTypeface(null, Typeface.BOLD);
                     tv.setSingleLine(true);

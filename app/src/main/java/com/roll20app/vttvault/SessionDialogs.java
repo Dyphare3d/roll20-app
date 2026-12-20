@@ -105,7 +105,7 @@ public final class SessionDialogs {
         int conMod = CharacterSheet.getAbilityMod(s.getAbility("con"));
         for (Integer sides : pool.keySet()) {
             Button b = R20UiFactory.createPillButton(a, "🎲 Dépenser 1 d" + sides + " (" + CharacterSheet.formatSigned(conMod) + " CON)",
-                    R20UiFactory.COLOR_R20_RED_TINT, R20UiFactory.COLOR_R20_RED, Parchment.ACCENT_SOFT);
+                    R20UiFactory.COLOR_R20_RED_TINT, Parchment.ACCENT_INK, Parchment.ACCENT_SOFT);
             b.setOnClickListener(v -> {
                 if (s.getAvailableHitDice() <= 0) {
                     Toast.makeText(a, "Plus aucun dé de vie disponible", Toast.LENGTH_SHORT).show();
@@ -328,7 +328,7 @@ public final class SessionDialogs {
         SpellCasting.Components comp = SpellCasting.componentsOf(sp);
         if (!comp.isEmpty()) {
             TextView ct = text(a, "Composantes : " + comp.badge() + (comp.costGp > 0 ? " — focaliseur insuffisant" : ""), 11.5f, comp.costGp > 0);
-            if (comp.costGp > 0) ct.setTextColor(0xFF9A3412);
+            if (comp.costGp > 0) ct.setTextColor(Parchment.GOLD_INK);
             ct.setOnClickListener(v -> ExtensionDialogs.showComponentsInfo(a, sp));
             root.addView(ct);
         }
@@ -340,7 +340,7 @@ public final class SessionDialogs {
         TextView upcast = null;
         if (!s.isSpellUsable(sp)) {
             TextView np = text(a, "⚠️ Sort non préparé aujourd'hui : préparez-le (repos long) avant de le lancer.", 11.5f, true);
-            np.setTextColor(0xFFB45309);
+            np.setTextColor(Parchment.GOLD_INK);
             root.addView(np);
         } else if (sp.alwaysPrepared) {
             root.addView(text(a, "Toujours préparé (" + sp.getSourceSubclass() + ") — un emplacement reste nécessaire.", 11f, false));
@@ -360,7 +360,7 @@ public final class SessionDialogs {
             root.addView(text(a, "Niveau de lancement (surclassement)", 11.5f, true));
             root.addView(spinner);
             upcast = text(a, "", 11f, false);
-            upcast.setTextColor(0xFF1D4ED8);
+            upcast.setTextColor(Parchment.INFO_INK);
             root.addView(upcast);
             cbSpend = new CheckBox(a);
             cbSpend.setText("Dépenser l'emplacement");
@@ -538,7 +538,7 @@ public final class SessionDialogs {
             StringBuilder w = new StringBuilder();
             for (String s : res.warnings) w.append("• ").append(s).append('\n');
             TextView tw = text(a, w.toString().trim(), 12f, false);
-            tw.setTextColor(0xFF92400E);
+            tw.setTextColor(Parchment.GOLD_INK);
             root.addView(tw);
         }
 

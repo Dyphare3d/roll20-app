@@ -40,17 +40,32 @@ public final class R20UiFactory {
     }
 
     // Noms historiques conservés : valeurs du thème « Parchemin moderne » (voir {@link Parchment}).
-    public static final int COLOR_BG_DARK = Parchment.BG;
-    public static final int COLOR_HEADER_DARK = Parchment.BG;
-    public static final int COLOR_PAPER = Parchment.BG;
-    public static final int COLOR_CARD = Parchment.CARD;
-    public static final int COLOR_R20_RED = Parchment.ACCENT;
-    public static final int COLOR_R20_RED_DARK = Parchment.ACCENT_DARK;
-    public static final int COLOR_R20_RED_TINT = Parchment.ACCENT_TINT;
-    public static final int COLOR_INK = Parchment.INK;
-    public static final int COLOR_MUTED = Parchment.MUTED;
-    public static final int COLOR_BORDER = Parchment.BORDER;
-    public static final int COLOR_BORDER_LIGHT = Parchment.BORDER_SOFT;
+    public static int COLOR_BG_DARK = Parchment.BG;
+    public static int COLOR_HEADER_DARK = Parchment.BG;
+    public static int COLOR_PAPER = Parchment.BG;
+    public static int COLOR_CARD = Parchment.CARD;
+    public static int COLOR_R20_RED = Parchment.ACCENT;
+    public static int COLOR_R20_RED_DARK = Parchment.ACCENT_DARK;
+    public static int COLOR_R20_RED_TINT = Parchment.ACCENT_TINT;
+    public static int COLOR_INK = Parchment.INK;
+    public static int COLOR_MUTED = Parchment.MUTED;
+    public static int COLOR_BORDER = Parchment.BORDER;
+    public static int COLOR_BORDER_LIGHT = Parchment.BORDER_SOFT;
+
+    /** Relit la palette active ({@link Parchment#apply(boolean)}) : thème clair ou sombre. */
+    static void syncPalette() {
+        COLOR_BG_DARK = Parchment.BG;
+        COLOR_HEADER_DARK = Parchment.BG;
+        COLOR_PAPER = Parchment.BG;
+        COLOR_CARD = Parchment.CARD;
+        COLOR_R20_RED = Parchment.ACCENT;
+        COLOR_R20_RED_DARK = Parchment.ACCENT_DARK;
+        COLOR_R20_RED_TINT = Parchment.ACCENT_TINT;
+        COLOR_INK = Parchment.INK;
+        COLOR_MUTED = Parchment.MUTED;
+        COLOR_BORDER = Parchment.BORDER;
+        COLOR_BORDER_LIGHT = Parchment.BORDER_SOFT;
+    }
 
     /** Zone tactile minimale des boutons (dp) imposée par le profil d'affichage (0 = aucune). */
     public static volatile int minTouchTargetDp = 0;
@@ -120,8 +135,26 @@ public final class R20UiFactory {
         parent.addView(tv);
     }
 
+    /** Champ en mode édition (cadre) ou lecture (texte nu) : réappliqué à chaque bascule. */
+    public static void styleInputForMode(Context ctx, EditText ed, boolean editMode) {
+        Object tag = ed.getTag(R.id.tag_input_style);
+        if (tag == null) {
+            // Champs créés ailleurs (dialogues, cartes) : seul l'état activé change.
+            if (ed.isEnabled() != editMode) ed.setEnabled(editMode);
+            return;
+        }
+        String wanted = editMode ? "r20:edit" : "r20:read";
+        // Déjà dans le bon état : rien à refaire (évite ~150 nouveaux fonds et relayouts par liaison).
+        if (wanted.equals(tag) && ed.isEnabled() == editMode) return;
+        ed.setTag(R.id.tag_input_style, wanted);
+        ed.setBackground(roundedBox(ctx, editMode ? Parchment.CARD : Color.TRANSPARENT,
+                editMode ? Parchment.BORDER : Color.TRANSPARENT, editMode ? 1 : 0, 8));
+        ed.setEnabled(editMode);
+    }
+
     public static EditText createR20Input(Context ctx, String hint, int inputType, boolean editMode, Consumer<String> onChanged) {
         EditText ed = new EditText(ctx);
+        ed.setTag(R.id.tag_input_style, "r20:new");
         ed.setHint(hint);
         ed.setHintTextColor(Parchment.HINT);
         Parchment.tabular(ed);
@@ -129,9 +162,7 @@ public final class R20UiFactory {
         ed.setTextColor(COLOR_INK);
         ed.setTextSize(13.5f);
         ed.setPadding(dp(ctx, 4), dp(ctx, 4), dp(ctx, 4), dp(ctx, 4));
-        ed.setBackground(roundedBox(ctx, editMode ? Parchment.CARD : Color.TRANSPARENT,
-            editMode ? Parchment.BORDER : Color.TRANSPARENT, editMode ? 1 : 0, 8));
-        ed.setEnabled(editMode);
+        styleInputForMode(ctx, ed, editMode);
         ed.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {

@@ -9,6 +9,8 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -25,7 +27,7 @@ public final class EffectsDialogs {
     private EffectsDialogs() {}
 
     public static final String PANEL_TITLE = "⚠️ Effets & Malus";
-    public static final String OPTIONS_TITLE = "⚙️ Options d'affichage";
+    public static final String OPTIONS_TITLE = "⚙️ Options & Affichage";
 
     private static TextView text(Activity a, String s, float size, boolean bold) {
         TextView tv = new TextView(a);
@@ -101,7 +103,7 @@ public final class EffectsDialogs {
             RulesEngine.Condition c = RulesEngine.Condition.fromKey(key);
             if (c == null) continue;
             TextView tv = text(a, "• " + c.label + " — " + c.reminder, 12f, false);
-            tv.setTextColor(0xFF92400E);
+            tv.setTextColor(Parchment.GOLD_INK);
             root.addView(tv);
         }
         Button manage = pill(a, "Gérer les conditions…");
@@ -163,13 +165,32 @@ public final class EffectsDialogs {
     }
 
     /**
-     * Options d'affichage : interrupteurs anti-surcharge + profil d'affichage.
-     * {@code onApply} est appelé après enregistrement (la fiche doit se reconstruire / rafraîchir).
+     * Panneau « Options & Affichage » : thème (Sombre / Clair / Système), mode de jeu (Standard /
+     * Combat HUD), densité (Compact / Confort / Texte agrandi) et interrupteurs anti-surcharge.
+     * Thème ou densité modifiés = recréation de l'activité ({@code beforeRecreate} enregistre la
+     * fiche d'abord) ; {@code onApply} rafraîchit la fiche pour les interrupteurs.
      */
     public static void showUiOptions(Activity a, Runnable beforeRecreate, Runnable onApply) {
         if (!SessionDialogs.alive(a)) return;
         UiOptions opts = UiOptions.load(a);
         LinearLayout root = form(a);
+
+        root.addView(text(a, "🎨 Thème visuel", 14f, true));
+        ThemeMode currentTheme = ThemeMode.load(a);
+        RadioGroup themes = radios(a, labels(ThemeMode.values()), currentTheme.ordinal());
+        root.addView(themes);
+
+        root.addView(text(a, "🎲 Mode de jeu", 14f, true));
+        PlayMode currentPlay = PlayMode.load(a);
+        RadioGroup plays = radios(a, labels(PlayMode.values()), currentPlay.ordinal());
+        root.addView(plays);
+
+        root.addView(text(a, "🔠 Densité d'affichage", 14f, true));
+        DisplayProfile currentProfile = DisplayProfile.load(a);
+        RadioGroup profiles = radios(a, labels(DisplayProfile.values()), currentProfile.ordinal());
+        root.addView(profiles);
+
+        root.addView(text(a, "🧹 Anti-surcharge", 14f, true));
         root.addView(text(a, "Masquez ce qui ne sert pas à votre table : la fiche reste épurée. "
                 + "Tout reste accessible depuis le menu ⋮.", 11.5f, false));
         UiOptions.Flag[] flags = UiOptions.Flag.values();
@@ -182,8 +203,6 @@ public final class EffectsDialogs {
             boxes[i] = cb;
             root.addView(cb);
         }
-        Button profile = pill(a, "🎨 Profil d'affichage (" + DisplayProfile.load(a).label + ")");
-        root.addView(profile);
         ScrollView sv = new ScrollView(a);
         sv.addView(root);
         AlertDialog d = new AlertDialog.Builder(a)
@@ -192,19 +211,73 @@ public final class EffectsDialogs {
                 .setPositiveButton("Appliquer", (dlg, w) -> {
                     for (int i = 0; i < flags.length; i++) opts.set(flags[i], boxes[i].isChecked());
                     opts.save(a);
-                    if (onApply != null) onApply.run();
+                    applyChoices(a, beforeRecreate, onApply,
+                            ThemeMode.values()[checkedIndex(themes, currentTheme.ordinal())],
+                            PlayMode.values()[checkedIndex(plays, currentPlay.ordinal())],
+                            DisplayProfile.values()[checkedIndex(profiles, currentProfile.ordinal())]);
                 })
-                .setNeutralButton("Par défaut", (dlg, w) -> {
+                .setNeutralButton("Défauts", (dlg, w) -> {
                     new UiOptions().save(a);
-                    if (onApply != null) onApply.run();
+                    applyChoices(a, beforeRecreate, onApply, ThemeMode.DEFAULT, PlayMode.STANDARD, DisplayProfile.STANDARD);
                 })
                 .setNegativeButton("Annuler", null)
                 .create();
-        profile.setOnClickListener(v -> {
-            d.dismiss();
-            ExtensionDialogs.showDisplayProfilePicker(a, beforeRecreate);
-        });
         if (SessionDialogs.alive(a)) d.show();
+    }
+
+    /** Enregistre thème / mode / densité puis applique (recréation seulement si nécessaire). */
+    static void applyChoices(Activity a, Runnable beforeRecreate, Runnable onApply,
+                             ThemeMode theme, PlayMode play, DisplayProfile profile) {
+        boolean themeChanged = theme != ThemeMode.load(a);
+        boolean profileChanged = profile != DisplayProfile.load(a);
+        ThemeMode.save(a, theme);
+        DisplayProfile.save(a, profile);
+        if (a instanceof MainActivity) {
+            MainActivity m = (MainActivity) a;
+            if (play != m.playMode) m.setPlayMode(play);
+        } else {
+            PlayMode.save(a, play);
+        }
+        if (onApply != null) onApply.run();
+        if (!themeChanged && !profileChanged) return;
+        if (beforeRecreate != null) beforeRecreate.run();
+        boolean systemNight = ThemeMode.isNight(android.content.res.Resources.getSystem().getConfiguration());
+        boolean paletteChanges = theme.resolveDark(systemNight) != Parchment.dark;
+        // AppCompat recrée l'activité si la configuration jour / nuit change ; sinon (densité seule) on recrée.
+        androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(theme.nightMode);
+        if (!paletteChanges && profileChanged && SessionDialogs.alive(a)) a.recreate();
+    }
+
+    private static String[] labels(Enum<?>[] values) {
+        String[] out = new String[values.length];
+        for (int i = 0; i < values.length; i++) {
+            Object v = values[i];
+            out[i] = v instanceof ThemeMode ? ((ThemeMode) v).label
+                    : v instanceof PlayMode ? ((PlayMode) v).label
+                    : v instanceof DisplayProfile ? ((DisplayProfile) v).label
+                    : values[i].name();
+        }
+        return out;
+    }
+
+    private static RadioGroup radios(Activity a, String[] labels, int checked) {
+        RadioGroup g = new RadioGroup(a);
+        g.setOrientation(RadioGroup.VERTICAL);
+        for (int i = 0; i < labels.length; i++) {
+            RadioButton rb = new RadioButton(a);
+            rb.setId(View.generateViewId());
+            rb.setText(labels[i]);
+            rb.setMinHeight(R20UiFactory.dp(a, DisplayProfile.MIN_TOUCH_DP));
+            g.addView(rb);
+            if (i == checked) g.check(rb.getId());
+        }
+        return g;
+    }
+
+    private static int checkedIndex(RadioGroup g, int fallback) {
+        int id = g.getCheckedRadioButtonId();
+        for (int i = 0; i < g.getChildCount(); i++) if (g.getChildAt(i).getId() == id) return i;
+        return fallback;
     }
 
     /** Visibilité d'un élément optionnel (helper). */

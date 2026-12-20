@@ -152,7 +152,7 @@ final class CombatTabController {
         LinearLayout curRow = new LinearLayout(a);
         curRow.setOrientation(LinearLayout.HORIZONTAL);
         curRow.setGravity(Gravity.CENTER_VERTICAL);
-        Button btnMinus = R20UiFactory.createPillButton(a, "-1", Parchment.ACCENT_TINT, R20UiFactory.COLOR_R20_RED_DARK, Parchment.ACCENT_SOFT);
+        Button btnMinus = R20UiFactory.createPillButton(a, "-1", Parchment.ACCENT_TINT, Parchment.ACCENT_INK, Parchment.ACCENT_SOFT);
         btnMinus.setOnClickListener(v -> adjustHp(-1));
         curRow.addView(btnMinus);
 
@@ -168,7 +168,7 @@ final class CombatTabController {
         a.etHpCurrent.setTypeface(null, Typeface.BOLD);
         curRow.addView(a.etHpCurrent, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button btnPlus = R20UiFactory.createPillButton(a, "+1", Parchment.GREEN_TINT, 0xFF14532D, 0xFF86EFAC);
+        Button btnPlus = R20UiFactory.createPillButton(a, "+1", Parchment.GREEN_TINT, Parchment.GREEN_INK, Parchment.GREEN_BORDER);
         btnPlus.setOnClickListener(v -> adjustHp(1));
         curRow.addView(btnPlus);
         hpBox.addView(curRow);
@@ -194,7 +194,7 @@ final class CombatTabController {
             }
         });
         a.etHpTemp.setGravity(Gravity.END);
-        a.etHpTemp.setTextColor(0xFF0369A1);
+        a.etHpTemp.setTextColor(Parchment.INFO_INK);
         a.etHpTemp.setTypeface(null, Typeface.BOLD);
         tempRow.addView(a.etHpTemp, new LinearLayout.LayoutParams(
                 R20UiFactory.dp(a, 64), ViewGroup.LayoutParams.WRAP_CONTENT
@@ -272,7 +272,7 @@ final class CombatTabController {
             failRow.addView(cb);
         }
         dsBox.addView(failRow);
-        Button deathRoll = R20UiFactory.createPillButton(a, "🎲 Jet d20", R20UiFactory.COLOR_R20_RED_TINT, R20UiFactory.COLOR_R20_RED, Parchment.ACCENT_SOFT);
+        Button deathRoll = R20UiFactory.createPillButton(a, "🎲 Jet d20", R20UiFactory.COLOR_R20_RED_TINT, Parchment.ACCENT_INK, Parchment.ACCENT_SOFT);
         deathRoll.setContentDescription("Jet contre la mort");
         deathRoll.setOnClickListener(v -> ExtensionDialogs.showDeathSaves(a, a.currentCharacter, a.diceTray, a::refreshAfterSession));
         dsBox.addView(deathRoll);
@@ -318,7 +318,7 @@ final class CombatTabController {
             cl.setText(cd[1]);
             cl.setTextSize(8.5f);
             cl.setTypeface(null, Typeface.BOLD);
-            cl.setTextColor(R20UiFactory.COLOR_R20_RED_DARK);
+            cl.setTextColor(Parchment.ACCENT_INK);
             cl.setGravity(Gravity.CENTER);
             cCell.addView(cl);
 
@@ -463,7 +463,7 @@ final class CombatTabController {
             row.addView(nameEd, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f));
 
             Button bonusBtn = R20UiFactory.createPillButton(
-                    a, atk.bonus, R20UiFactory.COLOR_R20_RED_TINT, R20UiFactory.COLOR_R20_RED, Parchment.ACCENT_SOFT
+                    a, atk.bonus, R20UiFactory.COLOR_R20_RED_TINT, Parchment.ACCENT_INK, Parchment.ACCENT_SOFT
             );
             bonusBtn.setOnClickListener(v -> {
                 int b = a.parseIntSafe(atk.bonus, 0);
@@ -610,7 +610,7 @@ final class CombatTabController {
         tvConcentration = new TextView(a);
         tvConcentration.setTextSize(12.5f);
         tvConcentration.setTypeface(null, Typeface.BOLD);
-        tvConcentration.setTextColor(0xFF6D28D9);
+        tvConcentration.setTextColor(Parchment.MAGIC_INK);
         tvConcentration.setOnClickListener(v -> SessionDialogs.showSetConcentration(a, a.currentCharacter, a::refreshAfterSession));
         concRow.addView(tvConcentration, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         btnEndConcentration = R20UiFactory.createPillButton(a, "✕", Color.TRANSPARENT, R20UiFactory.COLOR_MUTED, Parchment.BORDER);
@@ -624,7 +624,7 @@ final class CombatTabController {
         concRow.addView(btnEndConcentration);
         band.addView(concRow);
 
-        btnEffectsBadge = R20UiFactory.createPillButton(a, "", 0xFFFEF3C7, 0xFF92400E, 0xFFF59E0B);
+        btnEffectsBadge = R20UiFactory.createPillButton(a, "", Parchment.GOLD_TINT, Parchment.GOLD_INK, Parchment.GOLD_BORDER);
         btnEffectsBadge.setContentDescription("Ouvrir Effets et Malus");
         btnEffectsBadge.setMinimumHeight(R20UiFactory.dp(a, DisplayProfile.MIN_TOUCH_DP));
         btnEffectsBadge.setMinHeight(R20UiFactory.dp(a, DisplayProfile.MIN_TOUCH_DP));
@@ -649,31 +649,7 @@ final class CombatTabController {
         String[][] defs = {{"💥 Dégâts", "dmg"}, {"💚 Soins", "heal"}, {"🛡 PV temp.", "temp"}, {"⚠️ Effets", "cond"}};
         for (String[] d : defs) {
             Button b = R20UiFactory.createPillButton(a, d[0], Parchment.SURFACE, R20UiFactory.COLOR_INK, Parchment.BORDER);
-            b.setOnClickListener(v -> {
-                if (a.currentCharacter == null) return;
-                switch (d[1]) {
-                    case "dmg":
-                        if (a.uiOptions.isEnabled(UiOptions.Flag.ADVANCED_DAMAGE)) {
-                            ExtensionDialogs.showHpCalculator(a, a.currentCharacter, false, a.diceTray, a::refreshAfterSession);
-                        } else {
-                            SessionDialogs.showDamageDialog(a, a.currentCharacter, a.diceTray, a::refreshAfterSession);
-                        }
-                        break;
-                    case "heal":
-                        if (a.uiOptions.isEnabled(UiOptions.Flag.ADVANCED_DAMAGE)) {
-                            ExtensionDialogs.showHpCalculator(a, a.currentCharacter, true, a.diceTray, a::refreshAfterSession);
-                        } else {
-                            SessionDialogs.showHealDialog(a, a.currentCharacter, a::refreshAfterSession);
-                        }
-                        break;
-                    case "temp":
-                        SessionDialogs.showTempHpDialog(a, a.currentCharacter, a::refreshAfterSession);
-                        break;
-                    default:
-                        EffectsDialogs.showEffectsPanel(a, a.currentCharacter, a::refreshAfterSession);
-                        break;
-                }
-            });
+            b.setOnClickListener(v -> runQuickAction(d[1]));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             lp.setMargins(R20UiFactory.dp(a, 2), 0, R20UiFactory.dp(a, 2), 0);
             actions.addView(b, lp);
@@ -707,7 +683,7 @@ final class CombatTabController {
         for (String key : a.currentCharacter.conditions) {
             RulesEngine.Condition c = RulesEngine.Condition.fromKey(key);
             if (c == null) continue;
-            Button chip = R20UiFactory.createPillButton(a, c.label, 0xFFFEF3C7, 0xFF92400E, 0xFFF59E0B);
+            Button chip = R20UiFactory.createPillButton(a, c.label, Parchment.GOLD_TINT, Parchment.GOLD_INK, Parchment.GOLD_BORDER);
             chip.setTextSize(10.5f);
             chip.setOnClickListener(v -> SessionDialogs.showConditionReminder(a, c));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -793,7 +769,7 @@ final class CombatTabController {
             tv.setTextColor(p.current > 0 ? R20UiFactory.COLOR_INK : R20UiFactory.COLOR_MUTED);
             tv.setOnClickListener(v -> SessionDialogs.showResourceEditor(a, a.currentCharacter, p, a::refreshAfterSession));
             row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            Button minus = R20UiFactory.createPillButton(a, "−1", R20UiFactory.COLOR_R20_RED_TINT, R20UiFactory.COLOR_R20_RED, Parchment.ACCENT_SOFT);
+            Button minus = R20UiFactory.createPillButton(a, "−1", R20UiFactory.COLOR_R20_RED_TINT, Parchment.ACCENT_INK, Parchment.ACCENT_SOFT);
             minus.setContentDescription("Utiliser " + p.label);
             minus.setOnClickListener(v -> {
                 if (p.current <= 0) {
@@ -827,6 +803,33 @@ final class CombatTabController {
             tvArmorSummary.setText("CA calculée " + r.total + (r.total != a.currentCharacter.ac ? " (fiche : " + a.currentCharacter.ac + ")" : " ✓")
                     + " • Harmonisation " + InventoryRules.countAttuned(a.currentCharacter.equipment) + "/" + InventoryRules.MAX_ATTUNED
                     + " • Poids " + InventoryRules.formatWeight(InventoryRules.totalWeight(a.currentCharacter.equipment) + CoinPurse.weightPounds(a.currentCharacter.coins)));
+        }
+    }
+
+    /** Actions rapides PV / effets, partagées par l'onglet Combat et le HUD de combat. */
+    void runQuickAction(String key) {
+        if (a.currentCharacter == null) return;
+        switch (key) {
+            case "dmg":
+                if (a.uiOptions.isEnabled(UiOptions.Flag.ADVANCED_DAMAGE)) {
+                    ExtensionDialogs.showHpCalculator(a, a.currentCharacter, false, a.diceTray, a::refreshAfterSession);
+                } else {
+                    SessionDialogs.showDamageDialog(a, a.currentCharacter, a.diceTray, a::refreshAfterSession);
+                }
+                break;
+            case "heal":
+                if (a.uiOptions.isEnabled(UiOptions.Flag.ADVANCED_DAMAGE)) {
+                    ExtensionDialogs.showHpCalculator(a, a.currentCharacter, true, a.diceTray, a::refreshAfterSession);
+                } else {
+                    SessionDialogs.showHealDialog(a, a.currentCharacter, a::refreshAfterSession);
+                }
+                break;
+            case "temp":
+                SessionDialogs.showTempHpDialog(a, a.currentCharacter, a::refreshAfterSession);
+                break;
+            default:
+                EffectsDialogs.showEffectsPanel(a, a.currentCharacter, a::refreshAfterSession);
+                break;
         }
     }
 }

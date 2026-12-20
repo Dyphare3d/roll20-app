@@ -60,4 +60,20 @@ final class SheetSummary {
         if (r.shield != null) return "Bouclier";
         return "Sans armure";
     }
+
+    /** HUD de combat : « 🧠 Concentration : Bénédiction » ou « Aucune concentration ». */
+    static String hudConcentrationLine(String spell) {
+        String sp = spell != null ? spell.trim() : "";
+        return sp.isEmpty() ? "🧠 Aucune concentration" : "🧠 Concentration : " + sp;
+    }
+
+    /**
+     * Rappel du DD du jet de sauvegarde de Constitution (5e : 10 ou la moitié des dégâts subis,
+     * le plus élevé), calculé automatiquement par le calculateur de dégâts.
+     */
+    static String concentrationDcHint(boolean concentrating) {
+        if (!concentrating) return "Lancer un sort de concentration : il apparaîtra ici.";
+        return "Si vous subissez des dégâts : JS de CON DD " + RulesEngine.concentrationDc(0)
+                + " (ou ½ dégâts si plus élevé) — calculé automatiquement par « 💥 Dégâts ».";
+    }
 }

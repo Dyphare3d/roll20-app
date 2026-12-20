@@ -151,7 +151,23 @@ final class SummaryController {
         return resourcesCard;
     }
 
+    private boolean refreshPending;
+
+    /**
+     * Rafraîchissement regroupé : la liaison d'une fiche déclenche ~5 demandes (PV, sorts, ressources,
+     * statistiques, bandeau) ; une seule passe est exécutée, avant la prochaine image.
+     */
     void refresh() {
+        if (refreshPending) return;
+        refreshPending = true;
+        a.mainHandler.post(() -> {
+            refreshPending = false;
+            refreshNow();
+        });
+    }
+
+    /** Rafraîchissement immédiat (tests, ou quand la valeur doit être lue tout de suite). */
+    void refreshNow() {
         CharacterSheet c = a.currentCharacter;
         if (c == null || tvName == null) return;
         tvName.setText(c.name);
@@ -181,6 +197,8 @@ final class SummaryController {
         passiveValue.setText(String.valueOf(passive));
         refreshResources(c);
         a.nav.refreshCounts();
+        a.hud.refresh();
+        a.header.refreshEffectsBadge();
     }
 
     /** « 47 / 47 » : PV actuels en grand, maximum plus discret. */

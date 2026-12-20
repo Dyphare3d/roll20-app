@@ -104,7 +104,7 @@ final class NavigationController {
     void onNavClick(String key) {
         switch (key) {
             case "fiche":
-                a.switchMobileTab(lastFicheTab);
+                a.switchMobileTab(a.playMode == PlayMode.COMBAT_HUD ? CombatHudController.TAB : lastFicheTab);
                 break;
             case "conditions":
                 EffectsDialogs.showEffectsPanel(a, a.currentCharacter, a::refreshAfterSession);
@@ -166,7 +166,7 @@ final class NavigationController {
     void updateSelection(String tab) {
         boolean fiche = isFicheTab(tab);
         if (fiche) lastFicheTab = tab;
-        String navKey = fiche ? "fiche" : tab;
+        String navKey = fiche || CombatHudController.TAB.equals(tab) ? "fiche" : tab;
         for (String key : navItems.keySet()) {
             boolean active = key.equals(navKey);
             int color = active ? Parchment.ACCENT : Parchment.MUTED;
@@ -185,6 +185,12 @@ final class NavigationController {
             e.getValue().setTextColor(active ? Parchment.ACCENT : Parchment.MUTED);
         }
         if (fab != null) fab.setVisibility("compendium".equals(tab) ? View.GONE : View.VISIBLE);
+    }
+
+    /** Options : onglet « Conditions » dédié (désactivable : le panneau reste dans ⋮ → Partie). */
+    void applyOptions(UiOptions o) {
+        View cond = navItems.get("conditions");
+        if (cond != null && o != null) cond.setVisibility(EffectsDialogs.visibleIf(o.isEnabled(UiOptions.Flag.CONDITIONS_TAB)));
     }
 
     /** « Sorts (11) », « Conditions (0) ». */
