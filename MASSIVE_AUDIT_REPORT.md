@@ -253,4 +253,54 @@ Les 9 points du plan de la section 6 ont été traités.
 | Démarrage à froid (`am start -W`) | téléphone 787-876 ms | téléphone 894 ms ; émulateur 3,5 s |
 | Crashs (logcat) | 0 | 0 |
 
-**Reste ouvert (dette, non bloquant) :** poursuivre le découpage de `MainActivity` onglet par onglet (`CombatTabController`, `SpellsTabController`…).
+
+---
+
+## 8. Deuxième passe (20/12/2026) : découpage terminé et interface épurée
+
+### 8.1 Découpage de `MainActivity` (3 162 → 1 212 lignes)
+
+L'extraction a été faite par un outil automatique, puis vérifiée par le compilateur et par un contrôle des variables locales qui masquent un champ (un cas trouvé et corrigé : `purseRow`). Les vues propres à une zone sont rangées dans son contrôleur ; l'état partagé (fiche courante, mode édition, options) reste dans l'activité.
+
+| Contrôleur | Contenu |
+|---|---|
+| `HeaderController` | Marque, sélecteur de fiche, mode édition, raccourcis, bloc d'identité |
+| `StatsTabController` | Caractéristiques, sauvegardes, compétences, jets |
+| `CombatTabController` | Bandeau d'état, ressources, CA / initiative / vitesse, PV, dés de vie, attaques, inventaire |
+| `BioTabController` | Capacités, personnalité, historique |
+| `SpellsTabController` | Incantation, emplacements, sorts de pacte, grimoire |
+| `SheetFileController` | Import et export de fiches (hors thread UI) |
+| `MainMenuController` / `SheetStorage` | Menu ⋮ ; lecture et écriture JSON des fiches (classe pure) |
+
+`MainActivity` garde des délégués d'une ligne pour les méthodes appelées ailleurs : les signatures utilisées par les dialogues et les tests ne changent pas.
+
+### 8.2 Épuration de l'interface
+
+| Avant | Après |
+|---|---|
+| En-tête fixe sur 3 rangées (environ 22 % de l'écran) : marque + sous-titre, « Édition : ON », sélecteur + bouton « Importer », 7 raccourcis | 2 rangées : logo + sélecteur intégré + icône ✏️/🔒 + ⋮, puis 5 raccourcis désactivables. « Importer » reste dans le menu ; 🎲 et 📖 font doublon avec la barre du bas et sont retirés. |
+| Nom de la fiche en gris pâle dans le sélecteur | Texte blanc et gras, lisible |
+| Bloc identité (nom, classe, historique, XP) en tête de **chaque** onglet | Onglet Stats seulement (option pour le remettre partout) : les PV apparaissent dès le premier écran de Combat |
+| Ligne « Aucune concentration (toucher pour choisir) » toujours affichée | Visible seulement pendant une concentration ; le choix se fait dans le panneau Effets |
+| Toujours en mode édition au lancement | Le mode lecture 🔒 est mémorisé ; en lecture, les champs deviennent du texte et les ✕ / « + Ajouter » sont masqués |
+| Inventaire de 25 objets et grimoire de 11 sorts affichés en entier | 8 éléments + « ▾ Afficher les N autres » (pas de repli pendant une recherche ; option désactivable) |
+| 9 niveaux d'emplacements de sorts, souvent « 0 / 0 » | Seuls les niveaux utilisés, plus « ▾ Afficher les niveaux vides (N) » |
+| Caractéristique d'incantation affichée sous sa clé brute « int » | « Intelligence / Sagesse / Charisme » (la clé enregistrée ne change pas) |
+| Deux gros boutons empilés (sorts préparés, rituels) | Une rangée : « 📖 Préparer » / « 🕯 Rituels » |
+
+Nouvelles options d'affichage :
+- « Barre de raccourcis en haut » ;
+- « Replier les longues listes » ;
+- « Bloc d'identité sur tous les onglets ».
+
+### 8.3 Résultats
+
+| Vérification | Résultat |
+|---|---|
+| `testDebugUnitTest` | **134/134** (+ `ListFoldingTest`) |
+| `connectedDebugAndroidTest` (émulateur) | **12/12** (+ `declutter_identityOnlyOnStats_noDuplicateHeaderShortcuts`) |
+| `lintDebug` | **No issues found** |
+| Démarrage à froid | téléphone 938 ms ; émulateur 3,7 s |
+| Crashs (logcat, 2 appareils) | 0 |
+
+Compatibilité : format JSON des fiches inchangé ; nouvelles préférences (`edit_mode`, `ui_opt_*`) avec des valeurs par défaut sûres.
