@@ -45,7 +45,7 @@ public final class EffectsDialogs {
     }
 
     private static Button pill(Activity a, String label) {
-        Button b = R20UiFactory.createPillButton(a, label, 0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+        Button b = R20UiFactory.createPillButton(a, label, Parchment.SURFACE, R20UiFactory.COLOR_INK, Parchment.BORDER);
         b.setMinimumHeight(R20UiFactory.dp(a, DisplayProfile.MIN_TOUCH_DP));
         b.setMinHeight(R20UiFactory.dp(a, DisplayProfile.MIN_TOUCH_DP));
         return b;

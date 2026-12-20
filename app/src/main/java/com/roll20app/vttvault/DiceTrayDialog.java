@@ -229,7 +229,7 @@ public class DiceTrayDialog {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(R20UiFactory.dp(context, 14), R20UiFactory.dp(context, 14),
             R20UiFactory.dp(context, 14), R20UiFactory.dp(context, 14));
-        root.setBackground(R20UiFactory.roundedBox(context, 0xFF18181B, 0xFF3F3F46, 1, 14));
+        root.setBackground(R20UiFactory.roundedBox(context, Parchment.CARD, Parchment.BORDER, 1, 14));
 
         LinearLayout header = new LinearLayout(context);
         header.setOrientation(LinearLayout.HORIZONTAL);
@@ -237,12 +237,12 @@ public class DiceTrayDialog {
 
         TextView title = new TextView(context);
         title.setText("🎲 LANCEUR DE DÉS");
-        title.setTextColor(0xFFF87171);
+        title.setTextColor(Parchment.ACCENT);
         title.setTextSize(13f);
         title.setTypeface(null, Typeface.BOLD);
         header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button btnClose = R20UiFactory.createPillButton(context, "✕", 0xFF27272A, Color.WHITE, 0xFF3F3F46);
+        Button btnClose = R20UiFactory.createPillButton(context, "✕", Parchment.SURFACE, Parchment.INK, Parchment.BORDER);
         btnClose.setOnClickListener(v -> dismiss());
         header.addView(btnClose);
         root.addView(header);
@@ -251,12 +251,10 @@ public class DiceTrayDialog {
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
         modeRow.setPadding(0, R20UiFactory.dp(context, 8), 0, R20UiFactory.dp(context, 8));
 
-        Button bNorm = R20UiFactory.createPillButton(context, "Normal",
-            "normal".equals(rollMode) ? R20UiFactory.COLOR_R20_RED : 0xFF27272A, Color.WHITE, 0xFF52525B);
-        Button bAdv = R20UiFactory.createPillButton(context, "Av.",
-            "adv".equals(rollMode) ? R20UiFactory.COLOR_R20_RED : 0xFF27272A, Color.WHITE, 0xFF52525B);
-        Button bDis = R20UiFactory.createPillButton(context, "Désav.",
-            "dis".equals(rollMode) ? R20UiFactory.COLOR_R20_RED : 0xFF27272A, Color.WHITE, 0xFF52525B);
+        Button bNorm = R20UiFactory.createPillButton(context, "Normal", Parchment.SURFACE, Parchment.INK, Parchment.BORDER);
+        Button bAdv = R20UiFactory.createPillButton(context, "Av.", Parchment.SURFACE, Parchment.INK, Parchment.BORDER);
+        Button bDis = R20UiFactory.createPillButton(context, "Désav.", Parchment.SURFACE, Parchment.INK, Parchment.BORDER);
+        updateMode(rollMode, bNorm, bAdv, bDis);
 
         bNorm.setOnClickListener(v -> updateMode("normal", bNorm, bAdv, bDis));
         bAdv.setOnClickListener(v -> updateMode("adv", bNorm, bAdv, bDis));
@@ -273,7 +271,7 @@ public class DiceTrayDialog {
         diceGrid.setColumnCount(4);
         int[] sides = {20, 12, 10, 8, 6, 4, 100};
         for (int s : sides) {
-            Button db = R20UiFactory.createPillButton(context, "d" + s, 0xFF27272A, Color.WHITE, 0xFF3F3F46);
+            Button db = R20UiFactory.createPillButton(context, "d" + s, Parchment.SURFACE, Parchment.INK, Parchment.BORDER);
             db.setOnClickListener(v -> quickRoll(s));
             GridLayout.LayoutParams gLp = new GridLayout.LayoutParams();
             gLp.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
@@ -291,12 +289,12 @@ public class DiceTrayDialog {
         scLp.topMargin = R20UiFactory.dp(context, 8);
 
         logTextView = new TextView(context);
-        logTextView.setTextColor(0xFFE4E4E7);
+        logTextView.setTextColor(Parchment.INK);
         logTextView.setTextSize(12.5f);
         logScroll.addView(logTextView);
         root.addView(logScroll, scLp);
 
-        historyToggle = R20UiFactory.createPillButton(context, "", 0xFF27272A, 0xFFA1A1AA, 0xFF3F3F46);
+        historyToggle = R20UiFactory.createPillButton(context, "", Parchment.SURFACE, Parchment.MUTED, Parchment.BORDER);
         historyToggle.setMinimumHeight(R20UiFactory.dp(context, 44));
         historyToggle.setMinHeight(R20UiFactory.dp(context, 44));
         historyToggle.setOnClickListener(v -> {
@@ -324,12 +322,9 @@ public class DiceTrayDialog {
 
     private void updateMode(String mode, Button bNorm, Button bAdv, Button bDis) {
         rollMode = mode;
-        bNorm.setBackground(R20UiFactory.roundedBox(context,
-            "normal".equals(mode) ? R20UiFactory.COLOR_R20_RED : 0xFF27272A, 0xFF52525B, 1, 8));
-        bAdv.setBackground(R20UiFactory.roundedBox(context,
-            "adv".equals(mode) ? R20UiFactory.COLOR_R20_RED : 0xFF27272A, 0xFF52525B, 1, 8));
-        bDis.setBackground(R20UiFactory.roundedBox(context,
-            "dis".equals(mode) ? R20UiFactory.COLOR_R20_RED : 0xFF27272A, 0xFF52525B, 1, 8));
+        Parchment.styleChip(context, bNorm, "normal".equals(mode));
+        Parchment.styleChip(context, bAdv, "adv".equals(mode));
+        Parchment.styleChip(context, bDis, "dis".equals(mode));
     }
 
     private void refreshLog() {

@@ -105,7 +105,7 @@ public final class SessionDialogs {
         int conMod = CharacterSheet.getAbilityMod(s.getAbility("con"));
         for (Integer sides : pool.keySet()) {
             Button b = R20UiFactory.createPillButton(a, "🎲 Dépenser 1 d" + sides + " (" + CharacterSheet.formatSigned(conMod) + " CON)",
-                    R20UiFactory.COLOR_R20_RED_TINT, R20UiFactory.COLOR_R20_RED, 0xFFFCA5A5);
+                    R20UiFactory.COLOR_R20_RED_TINT, R20UiFactory.COLOR_R20_RED, Parchment.ACCENT_SOFT);
             b.setOnClickListener(v -> {
                 if (s.getAvailableHitDice() <= 0) {
                     Toast.makeText(a, "Plus aucun dé de vie disponible", Toast.LENGTH_SHORT).show();
@@ -349,7 +349,7 @@ public final class SessionDialogs {
             if (options.isEmpty()) {
                 TextView none = text(a, "⛔ Aucun emplacement de niveau " + spellLevel + "+ (ni de pacte) : ce sort ne peut pas "
                         + "être lancé avec un emplacement. Un sort de sous-classe préparé n'accorde pas d'emplacement.", 11.5f, true);
-                none.setTextColor(0xFFB91C1C);
+                none.setTextColor(Parchment.ACCENT);
                 root.addView(none);
             }
             List<String> labels = new ArrayList<>();

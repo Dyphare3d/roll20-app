@@ -1,15 +1,14 @@
 <resources>
     <string name="app_name">D&amp;D Sheet</string>
 
-    <!-- Barre de navigation inférieure -->
-    <string name="nav_stats">📊\nStats</string>
-    <string name="nav_combat">⚔️\nCombat</string>
-    <string name="nav_bio">📜\nBio</string>
-    <string name="nav_spells">✨\nSorts</string>
-    <string name="nav_compendium">📖\nCompendium</string>
-    <string name="nav_dice">🎲\nDés</string>
+    <!-- Barre de navigation inférieure (maquette Parchemin moderne) -->
+    <string name="nav_sheet">Fiche</string>
+    <string name="nav_spells">Sorts</string>
+    <string name="nav_compendium">Compendium</string>
+    <string name="nav_conditions">Conditions</string>
 
-    <!-- Actions rapides de l'en-tête (descriptions d'accessibilité) -->
+    <!-- Actions rapides (descriptions d'accessibilité) -->
+    <string name="action_dice">Lancer les dés</string>
     <string name="action_short_rest">Repos court</string>
     <string name="action_long_rest">Repos long</string>
     <string name="action_quick_view">Lecture rapide</string>

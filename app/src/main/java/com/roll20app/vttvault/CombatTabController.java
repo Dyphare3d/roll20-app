@@ -152,7 +152,7 @@ final class CombatTabController {
         LinearLayout curRow = new LinearLayout(a);
         curRow.setOrientation(LinearLayout.HORIZONTAL);
         curRow.setGravity(Gravity.CENTER_VERTICAL);
-        Button btnMinus = R20UiFactory.createPillButton(a, "-1", 0xFFFEE2E2, R20UiFactory.COLOR_R20_RED_DARK, 0xFFFCA5A5);
+        Button btnMinus = R20UiFactory.createPillButton(a, "-1", Parchment.ACCENT_TINT, R20UiFactory.COLOR_R20_RED_DARK, Parchment.ACCENT_SOFT);
         btnMinus.setOnClickListener(v -> adjustHp(-1));
         curRow.addView(btnMinus);
 
@@ -168,7 +168,7 @@ final class CombatTabController {
         a.etHpCurrent.setTypeface(null, Typeface.BOLD);
         curRow.addView(a.etHpCurrent, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button btnPlus = R20UiFactory.createPillButton(a, "+1", 0xFFDCFCE7, 0xFF14532D, 0xFF86EFAC);
+        Button btnPlus = R20UiFactory.createPillButton(a, "+1", Parchment.GREEN_TINT, 0xFF14532D, 0xFF86EFAC);
         btnPlus.setOnClickListener(v -> adjustHp(1));
         curRow.addView(btnPlus);
         hpBox.addView(curRow);
@@ -272,7 +272,7 @@ final class CombatTabController {
             failRow.addView(cb);
         }
         dsBox.addView(failRow);
-        Button deathRoll = R20UiFactory.createPillButton(a, "🎲 Jet d20", R20UiFactory.COLOR_R20_RED_TINT, R20UiFactory.COLOR_R20_RED, 0xFFFCA5A5);
+        Button deathRoll = R20UiFactory.createPillButton(a, "🎲 Jet d20", R20UiFactory.COLOR_R20_RED_TINT, R20UiFactory.COLOR_R20_RED, Parchment.ACCENT_SOFT);
         deathRoll.setContentDescription("Jet contre la mort");
         deathRoll.setOnClickListener(v -> ExtensionDialogs.showDeathSaves(a, a.currentCharacter, a.diceTray, a::refreshAfterSession));
         dsBox.addView(deathRoll);
@@ -308,7 +308,7 @@ final class CombatTabController {
             LinearLayout cCell = new LinearLayout(a);
             cCell.setOrientation(LinearLayout.VERTICAL);
             cCell.setGravity(Gravity.CENTER);
-            cCell.setBackground(R20UiFactory.roundedBox(a, 0xFFFAFAFA, 0xFFA1A1AA, 1, 6));
+            cCell.setBackground(R20UiFactory.roundedBox(a, Parchment.CARD, Parchment.HINT, 1, 6));
             cCell.setPadding(
                     R20UiFactory.dp(a, 2), R20UiFactory.dp(a, 2),
                     R20UiFactory.dp(a, 2), R20UiFactory.dp(a, 2)
@@ -352,7 +352,7 @@ final class CombatTabController {
         tvCoinSummary.setTextSize(10.5f);
         tvCoinSummary.setTextColor(R20UiFactory.COLOR_MUTED);
         purseRow.addView(tvCoinSummary, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button btnPurse = R20UiFactory.createPillButton(a, "💱 Bourse", 0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+        Button btnPurse = R20UiFactory.createPillButton(a, "💱 Bourse", Parchment.SURFACE, R20UiFactory.COLOR_INK, Parchment.BORDER);
         btnPurse.setContentDescription("Bourse : conversion et paiements");
         btnPurse.setOnClickListener(v -> ExtensionDialogs.showCoinPurse(a, a.currentCharacter, a::refreshAfterSession));
         purseRow.addView(btnPurse);
@@ -365,7 +365,7 @@ final class CombatTabController {
         tvArmorSummary.setTextSize(10.5f);
         tvArmorSummary.setTextColor(R20UiFactory.COLOR_MUTED);
         acRow.addView(tvArmorSummary, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button btnAc = R20UiFactory.createPillButton(a, "🛡 CA", 0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+        Button btnAc = R20UiFactory.createPillButton(a, "🛡 CA", Parchment.SURFACE, R20UiFactory.COLOR_INK, Parchment.BORDER);
         btnAc.setContentDescription("Classe d'armure calculée");
         btnAc.setOnClickListener(v -> ExtensionDialogs.showArmorClass(a, a.currentCharacter, () -> {
             if (a.currentCharacter != null && a.etAc != null) {
@@ -463,7 +463,7 @@ final class CombatTabController {
             row.addView(nameEd, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f));
 
             Button bonusBtn = R20UiFactory.createPillButton(
-                    a, atk.bonus, R20UiFactory.COLOR_R20_RED_TINT, R20UiFactory.COLOR_R20_RED, 0xFFFCA5A5
+                    a, atk.bonus, R20UiFactory.COLOR_R20_RED_TINT, R20UiFactory.COLOR_R20_RED, Parchment.ACCENT_SOFT
             );
             bonusBtn.setOnClickListener(v -> {
                 int b = a.parseIntSafe(atk.bonus, 0);
@@ -551,7 +551,7 @@ final class CombatTabController {
                 tag.setText(tags);
                 tag.setTextSize(11f);
                 tag.setTypeface(null, Typeface.BOLD);
-                tag.setTextColor(item.equipped ? 0xFF166534 : R20UiFactory.COLOR_MUTED);
+                tag.setTextColor(item.equipped ? Parchment.GREEN : R20UiFactory.COLOR_MUTED);
                 tag.setContentDescription((item.equipped ? "Équipé. " : "") + (item.attuned ? "Harmonisé. " : ""));
                 tag.setPadding(R20UiFactory.dp(a, 4), 0, R20UiFactory.dp(a, 2), 0);
                 row.addView(tag);
@@ -613,7 +613,7 @@ final class CombatTabController {
         tvConcentration.setTextColor(0xFF6D28D9);
         tvConcentration.setOnClickListener(v -> SessionDialogs.showSetConcentration(a, a.currentCharacter, a::refreshAfterSession));
         concRow.addView(tvConcentration, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        btnEndConcentration = R20UiFactory.createPillButton(a, "✕", Color.TRANSPARENT, R20UiFactory.COLOR_MUTED, 0xFFD4D4D8);
+        btnEndConcentration = R20UiFactory.createPillButton(a, "✕", Color.TRANSPARENT, R20UiFactory.COLOR_MUTED, Parchment.BORDER);
         btnEndConcentration.setContentDescription("Mettre fin à la concentration");
         btnEndConcentration.setOnClickListener(v -> {
             if (a.currentCharacter == null || a.currentCharacter.concentrationSpell.isEmpty()) return;
@@ -648,7 +648,7 @@ final class CombatTabController {
         actions.setOrientation(LinearLayout.HORIZONTAL);
         String[][] defs = {{"💥 Dégâts", "dmg"}, {"💚 Soins", "heal"}, {"🛡 PV temp.", "temp"}, {"⚠️ Effets", "cond"}};
         for (String[] d : defs) {
-            Button b = R20UiFactory.createPillButton(a, d[0], 0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+            Button b = R20UiFactory.createPillButton(a, d[0], Parchment.SURFACE, R20UiFactory.COLOR_INK, Parchment.BORDER);
             b.setOnClickListener(v -> {
                 if (a.currentCharacter == null) return;
                 switch (d[1]) {
@@ -724,14 +724,14 @@ final class CombatTabController {
         box.addView(resourcesContainer);
         LinearLayout actions = new LinearLayout(a);
         actions.setOrientation(LinearLayout.HORIZONTAL);
-        Button sync = R20UiFactory.createPillButton(a, "⟳ Ressources de classe", 0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+        Button sync = R20UiFactory.createPillButton(a, "⟳ Ressources de classe", Parchment.SURFACE, R20UiFactory.COLOR_INK, Parchment.BORDER);
         sync.setOnClickListener(v -> {
             if (a.currentCharacter == null) return;
             int n = a.currentCharacter.syncClassResources();
             Toast.makeText(a, n == 0 ? "Ressources déjà à jour" : n + " ressource(s) mise(s) à jour", Toast.LENGTH_SHORT).show();
             a.refreshAfterSession();
         });
-        Button add = R20UiFactory.createPillButton(a, "+ Ressource", 0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+        Button add = R20UiFactory.createPillButton(a, "+ Ressource", Parchment.SURFACE, R20UiFactory.COLOR_INK, Parchment.BORDER);
         add.setOnClickListener(v -> SessionDialogs.showResourceEditor(a, a.currentCharacter, null, a::refreshAfterSession));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         lp.setMargins(R20UiFactory.dp(a, 2), R20UiFactory.dp(a, 4), R20UiFactory.dp(a, 2), 0);
@@ -761,7 +761,7 @@ final class CombatTabController {
             none.setTextSize(11.5f);
             none.setTextColor(R20UiFactory.COLOR_MUTED);
             row.addView(none, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            Button sync = R20UiFactory.createPillButton(a, "⟳", 0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+            Button sync = R20UiFactory.createPillButton(a, "⟳", Parchment.SURFACE, R20UiFactory.COLOR_INK, Parchment.BORDER);
             sync.setContentDescription("Calculer les ressources de classe");
             sync.setOnClickListener(v -> {
                 int n = a.currentCharacter.syncClassResources();
@@ -769,7 +769,7 @@ final class CombatTabController {
                 a.refreshAfterSession();
             });
             row.addView(sync);
-            Button add = R20UiFactory.createPillButton(a, "+", 0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+            Button add = R20UiFactory.createPillButton(a, "+", Parchment.SURFACE, R20UiFactory.COLOR_INK, Parchment.BORDER);
             add.setContentDescription("Ajouter une ressource");
             add.setOnClickListener(v -> SessionDialogs.showResourceEditor(a, a.currentCharacter, null, a::refreshAfterSession));
             LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(
@@ -793,7 +793,7 @@ final class CombatTabController {
             tv.setTextColor(p.current > 0 ? R20UiFactory.COLOR_INK : R20UiFactory.COLOR_MUTED);
             tv.setOnClickListener(v -> SessionDialogs.showResourceEditor(a, a.currentCharacter, p, a::refreshAfterSession));
             row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            Button minus = R20UiFactory.createPillButton(a, "−1", R20UiFactory.COLOR_R20_RED_TINT, R20UiFactory.COLOR_R20_RED, 0xFFFCA5A5);
+            Button minus = R20UiFactory.createPillButton(a, "−1", R20UiFactory.COLOR_R20_RED_TINT, R20UiFactory.COLOR_R20_RED, Parchment.ACCENT_SOFT);
             minus.setContentDescription("Utiliser " + p.label);
             minus.setOnClickListener(v -> {
                 if (p.current <= 0) {
@@ -804,7 +804,7 @@ final class CombatTabController {
                 a.refreshAfterSession();
             });
             row.addView(minus);
-            Button plus = R20UiFactory.createPillButton(a, "+1", 0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+            Button plus = R20UiFactory.createPillButton(a, "+1", Parchment.SURFACE, R20UiFactory.COLOR_INK, Parchment.BORDER);
             plus.setOnClickListener(v -> {
                 if (p.current >= p.max) return;
                 p.current++;

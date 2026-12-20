@@ -27,7 +27,7 @@ public final class R20UiFactory {
         b.setTextSize(12.5f);
         b.setTypeface(null, Typeface.BOLD);
         b.setTextColor(COLOR_R20_RED);
-        b.setBackground(roundedBox(ctx, 0xFFFFF7F7, 0xFFFCA5A5, 1, 8));
+        b.setBackground(roundedBox(ctx, Parchment.ACCENT_TINT, Parchment.ACCENT_SOFT, 1, Parchment.RADIUS_DP));
         b.setMinHeight(dp(ctx, DisplayProfile.MIN_TOUCH_DP));
         b.setMinimumHeight(dp(ctx, DisplayProfile.MIN_TOUCH_DP));
         b.setOnClickListener(v -> onClick.run());
@@ -39,17 +39,18 @@ public final class R20UiFactory {
         return b;
     }
 
-    public static final int COLOR_BG_DARK = 0xFF09090B;
-    public static final int COLOR_HEADER_DARK = 0xFF18181B;
-    public static final int COLOR_PAPER = 0xFFFAF9F6;
-    public static final int COLOR_CARD = 0xFFFFFFFF;
-    public static final int COLOR_R20_RED = 0xFF991B1B;
-    public static final int COLOR_R20_RED_DARK = 0xFF7F1D1D;
-    public static final int COLOR_R20_RED_TINT = 0xFFFEF2F2;
-    public static final int COLOR_INK = 0xFF18181B;
-    public static final int COLOR_MUTED = 0xFF52525B;
-    public static final int COLOR_BORDER = 0xFF3F3F46;
-    public static final int COLOR_BORDER_LIGHT = 0xFFD4D4D8;
+    // Noms historiques conservés : valeurs du thème « Parchemin moderne » (voir {@link Parchment}).
+    public static final int COLOR_BG_DARK = Parchment.BG;
+    public static final int COLOR_HEADER_DARK = Parchment.BG;
+    public static final int COLOR_PAPER = Parchment.BG;
+    public static final int COLOR_CARD = Parchment.CARD;
+    public static final int COLOR_R20_RED = Parchment.ACCENT;
+    public static final int COLOR_R20_RED_DARK = Parchment.ACCENT_DARK;
+    public static final int COLOR_R20_RED_TINT = Parchment.ACCENT_TINT;
+    public static final int COLOR_INK = Parchment.INK;
+    public static final int COLOR_MUTED = Parchment.MUTED;
+    public static final int COLOR_BORDER = Parchment.BORDER;
+    public static final int COLOR_BORDER_LIGHT = Parchment.BORDER_SOFT;
 
     /** Zone tactile minimale des boutons (dp) imposée par le profil d'affichage (0 = aucune). */
     public static volatile int minTouchTargetDp = 0;
@@ -73,7 +74,7 @@ public final class R20UiFactory {
     public static GradientDrawable shieldDrawable(Context ctx) {
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(COLOR_CARD);
-        gd.setStroke(dp(ctx, 2), 0xFF27272A);
+        gd.setStroke(dp(ctx, 2), Parchment.ACCENT_SOFT);
         float top = dp(ctx, 12);
         float bottom = dp(ctx, 26);
         gd.setCornerRadii(new float[]{top, top, top, top, bottom, bottom, bottom, bottom});
@@ -83,19 +84,19 @@ public final class R20UiFactory {
     public static LinearLayout createR20SheetContainer(Context ctx) {
         LinearLayout sheet = new LinearLayout(ctx);
         sheet.setOrientation(LinearLayout.VERTICAL);
-        sheet.setPadding(dp(ctx, 12), dp(ctx, 12), dp(ctx, 12), dp(ctx, 16));
-        sheet.setBackground(roundedBox(ctx, COLOR_PAPER, 0xFF27272A, 2, 14));
+        // Plus de « feuille » encadrée : les cartes reposent directement sur le parchemin.
+        sheet.setPadding(0, 0, 0, dp(ctx, 88)); // place pour le bouton flottant d20
         return sheet;
     }
 
     public static LinearLayout createR20Box(Context ctx) {
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8));
-        box.setBackground(roundedBox(ctx, COLOR_CARD, COLOR_BORDER, 1, 8));
+        box.setPadding(dp(ctx, 14), dp(ctx, 12), dp(ctx, 14), dp(ctx, 10));
+        box.setBackground(roundedBox(ctx, Parchment.CARD, Parchment.BORDER, 1, Parchment.RADIUS_DP));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(ctx, 8);
+        lp.bottomMargin = dp(ctx, 12);
         box.setLayoutParams(lp);
         return box;
     }
@@ -111,9 +112,9 @@ public final class R20UiFactory {
 
         TextView tv = new TextView(ctx);
         tv.setText(title != null ? title.toUpperCase(java.util.Locale.ROOT) : "");
-        tv.setTextSize(9.5f);
+        tv.setTextSize(10f);
         tv.setTypeface(null, Typeface.BOLD);
-        tv.setTextColor(COLOR_BORDER);
+        tv.setTextColor(Parchment.MUTED);
         tv.setGravity(Gravity.CENTER);
         tv.setLetterSpacing(0.05f);
         parent.addView(tv);
@@ -122,13 +123,14 @@ public final class R20UiFactory {
     public static EditText createR20Input(Context ctx, String hint, int inputType, boolean editMode, Consumer<String> onChanged) {
         EditText ed = new EditText(ctx);
         ed.setHint(hint);
-        ed.setHintTextColor(0xFFA1A1AA);
+        ed.setHintTextColor(Parchment.HINT);
+        Parchment.tabular(ed);
         ed.setInputType(inputType);
         ed.setTextColor(COLOR_INK);
         ed.setTextSize(13.5f);
         ed.setPadding(dp(ctx, 4), dp(ctx, 4), dp(ctx, 4), dp(ctx, 4));
-        ed.setBackground(roundedBox(ctx, editMode ? COLOR_R20_RED_TINT : Color.TRANSPARENT,
-            editMode ? COLOR_R20_RED : Color.TRANSPARENT, editMode ? 1 : 0, 4));
+        ed.setBackground(roundedBox(ctx, editMode ? Parchment.CARD : Color.TRANSPARENT,
+            editMode ? Parchment.BORDER : Color.TRANSPARENT, editMode ? 1 : 0, 8));
         ed.setEnabled(editMode);
         ed.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -151,21 +153,25 @@ public final class R20UiFactory {
         EditText[] outScoreInput,
         TextView[] outModBadge
     ) {
+        // Carte d'attribut « parchemin » : abréviation, score en serif, modificateur mis en avant.
         FrameLayout wrapper = new FrameLayout(ctx);
-        wrapper.setPadding(0, 0, 0, dp(ctx, 10));
+        wrapper.setPadding(0, 0, 0, dp(ctx, 8));
 
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
-        card.setPadding(dp(ctx, 4), dp(ctx, 6), dp(ctx, 4), dp(ctx, 16));
-        card.setBackground(roundedBox(ctx, COLOR_CARD, 0xFF27272A, 1, 10));
+        card.setPadding(dp(ctx, 4), dp(ctx, 10), dp(ctx, 4), dp(ctx, 10));
+        card.setBackground(roundedBox(ctx, Parchment.CARD, Parchment.ATTRIBUTE_BORDER, 1, Parchment.RADIUS_DP));
+        card.setOnClickListener(v -> { if (onRollClicked != null) onRollClicked.run(); });
 
         TextView lbl = new TextView(ctx);
-        lbl.setText(label);
-        lbl.setTextSize(9f);
+        lbl.setText(abilityAbbreviation(label));
+        lbl.setTextSize(12f);
         lbl.setTypeface(null, Typeface.BOLD);
-        lbl.setTextColor(COLOR_BORDER);
+        lbl.setTextColor(Parchment.INK);
         lbl.setGravity(Gravity.CENTER);
+        lbl.setLetterSpacing(0.04f);
+        lbl.setContentDescription(label);
         lbl.setOnClickListener(v -> { if (onRollClicked != null) onRollClicked.run(); });
         card.addView(lbl);
 
@@ -173,11 +179,12 @@ public final class R20UiFactory {
         scoreEd.setText(String.valueOf(score));
         scoreEd.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         scoreEd.setGravity(Gravity.CENTER);
-        scoreEd.setTextSize(19f);
-        scoreEd.setTypeface(null, Typeface.BOLD);
-        scoreEd.setTextColor(COLOR_INK);
+        scoreEd.setTextSize(24f);
+        Parchment.serif(scoreEd);
+        Parchment.tabular(scoreEd);
+        scoreEd.setTextColor(Parchment.INK);
         scoreEd.setBackgroundColor(Color.TRANSPARENT);
-        scoreEd.setPadding(0, dp(ctx, 2), 0, dp(ctx, 2));
+        scoreEd.setPadding(0, 0, 0, 0);
         scoreEd.setEnabled(editMode);
         scoreEd.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -192,25 +199,34 @@ public final class R20UiFactory {
         card.addView(scoreEd);
         if (outScoreInput != null && outScoreInput.length > 0) outScoreInput[0] = scoreEd;
 
-        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        wrapper.addView(card, cardLp);
+        TextView modTv = new TextView(ctx);
+        modTv.setText(CharacterSheet.formatSigned(mod));
+        modTv.setTextSize(13f);
+        modTv.setTypeface(null, Typeface.BOLD);
+        Parchment.tabular(modTv);
+        modTv.setTextColor(Parchment.modifierColor(mod));
+        modTv.setGravity(Gravity.CENTER);
+        modTv.setContentDescription("Modificateur " + label + " (toucher pour lancer)");
+        modTv.setOnClickListener(v -> { if (onRollClicked != null) onRollClicked.run(); });
+        card.addView(modTv);
+        if (outModBadge != null && outModBadge.length > 0) outModBadge[0] = modTv;
 
-        TextView oval = new TextView(ctx);
-        oval.setText(CharacterSheet.formatSigned(mod));
-        oval.setTextSize(12.5f);
-        oval.setTypeface(null, Typeface.BOLD);
-        oval.setTextColor(COLOR_INK);
-        oval.setGravity(Gravity.CENTER);
-        oval.setBackground(roundedBox(ctx, COLOR_CARD, 0xFF27272A, 1, 999));
-        oval.setOnClickListener(v -> { if (onRollClicked != null) onRollClicked.run(); });
-
-        FrameLayout.LayoutParams ovalLp = new FrameLayout.LayoutParams(dp(ctx, 48), dp(ctx, 24));
-        ovalLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        wrapper.addView(oval, ovalLp);
-        if (outModBadge != null && outModBadge.length > 0) outModBadge[0] = oval;
-
+        wrapper.addView(card, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return wrapper;
+    }
+
+    /** « FORCE » -> « FOR », « DEXTÉRITÉ » -> « DEX »… (libellé inchangé s'il est déjà court). */
+    public static String abilityAbbreviation(String label) {
+        if (label == null) return "";
+        String l = label.trim().toUpperCase(java.util.Locale.ROOT);
+        if (l.startsWith("FOR")) return "FOR";
+        if (l.startsWith("DEX")) return "DEX";
+        if (l.startsWith("CON")) return "CON";
+        if (l.startsWith("INT")) return "INT";
+        if (l.startsWith("SAG")) return "SAG";
+        if (l.startsWith("CHA")) return "CHA";
+        return l;
     }
 
     public static Button createPillButton(Context ctx, String text, int fillColor, int textColor, int strokeColor) {
@@ -220,7 +236,7 @@ public final class R20UiFactory {
         btn.setTextSize(11.5f);
         btn.setTypeface(null, Typeface.BOLD);
         btn.setTextColor(textColor);
-        btn.setBackground(roundedBox(ctx, fillColor, strokeColor, 1, 8));
+        btn.setBackground(roundedBox(ctx, fillColor, strokeColor, 1, Parchment.RADIUS_DP));
         btn.setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6));
         int minTouch = minTouchTargetDp > 0 ? dp(ctx, minTouchTargetDp) : 0;
         btn.setMinimumHeight(minTouch);
@@ -240,7 +256,7 @@ public final class R20UiFactory {
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(Color.TRANSPARENT);
         gd.setStroke(dp(ctx, 1), color, dp(ctx, 4), dp(ctx, 3));
-        gd.setCornerRadius(dp(ctx, 6));
+        gd.setCornerRadius(dp(ctx, Parchment.RADIUS_DP));
         btn.setBackground(gd);
         btn.setPadding(dp(ctx, 8), dp(ctx, 6), dp(ctx, 8), dp(ctx, 6));
         btn.setMinimumHeight(0);

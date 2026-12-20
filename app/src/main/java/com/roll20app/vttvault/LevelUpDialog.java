@@ -123,7 +123,7 @@ public class LevelUpDialog {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(R20UiFactory.dp(context, 16), R20UiFactory.dp(context, 16),
                 R20UiFactory.dp(context, 16), R20UiFactory.dp(context, 16));
-        root.setBackground(R20UiFactory.roundedBox(context, R20UiFactory.COLOR_PAPER, 0xFF27272A, 2, 14));
+        root.setBackground(R20UiFactory.roundedBox(context, R20UiFactory.COLOR_PAPER, Parchment.BORDER, 2, 14));
         scroll.addView(root);
 
         TextView title = new TextView(context);
@@ -260,7 +260,7 @@ public class LevelUpDialog {
         tvHpPreview.setTextColor(R20UiFactory.COLOR_R20_RED);
         hpPreviewRow.addView(tvHpPreview, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button btnRerollHp = R20UiFactory.createPillButton(context, "🎲 Lancer", R20UiFactory.COLOR_R20_RED, Color.WHITE, 0xFFDC2626);
+        Button btnRerollHp = R20UiFactory.createPillButton(context, "🎲 Lancer", R20UiFactory.COLOR_R20_RED, Color.WHITE, Parchment.ACCENT_DARK);
         btnRerollHp.setOnClickListener(v -> {
             rbRoll.setChecked(true);
             int die = getSelectedDieSides();
@@ -348,11 +348,11 @@ public class LevelUpDialog {
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnRow.setPadding(0, R20UiFactory.dp(context, 8), 0, 0);
 
-        Button btnCancel = R20UiFactory.createPillButton(context, "Annuler", 0xFFE4E4E7, R20UiFactory.COLOR_INK, 0xFFA1A1AA);
+        Button btnCancel = R20UiFactory.createPillButton(context, "Annuler", Parchment.SURFACE, R20UiFactory.COLOR_INK, Parchment.HINT);
         btnCancel.setOnClickListener(v -> dialog.dismiss());
 
         Button btnConfirm = R20UiFactory.createPillButton(context, "Valider (Total " + totalNextLevel + "/20)",
-                R20UiFactory.COLOR_R20_RED, Color.WHITE, 0xFF7F1D1D);
+                R20UiFactory.COLOR_R20_RED, Color.WHITE, Parchment.ACCENT_DARK);
         btnConfirm.setOnClickListener(v -> {
             if (isSubclassChoiceMissing()) {
                 Toast.makeText(context, "Choisissez une sous-classe : elle est obligatoire au niveau "

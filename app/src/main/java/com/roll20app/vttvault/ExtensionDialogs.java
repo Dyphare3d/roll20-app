@@ -87,7 +87,7 @@ public final class ExtensionDialogs {
     }
 
     private static Button pill(Context a, String label) {
-        return R20UiFactory.createPillButton(a, label, 0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+        return R20UiFactory.createPillButton(a, label, Parchment.SURFACE, R20UiFactory.COLOR_INK, Parchment.BORDER);
     }
 
     private static LinearLayout row(Context a) {

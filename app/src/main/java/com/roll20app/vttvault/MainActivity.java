@@ -117,6 +117,8 @@ public class MainActivity extends AppCompatActivity {
     UiOptions uiOptions = new UiOptions();
     /** Contrôleurs par zone (code extrait de l'activité). */
     final SpellsTabController spellsTab = new SpellsTabController(this);
+    final SummaryController summary = new SummaryController(this);
+    final NavigationController nav = new NavigationController(this);
     final CombatTabController combatTab = new CombatTabController(this);
     final SheetFileController sheetFiles = new SheetFileController(this);
     final HeaderController header = new HeaderController(this);
@@ -131,7 +133,6 @@ public class MainActivity extends AppCompatActivity {
     View identityBlock;
     static final String KEY_EDIT_MODE = "edit_mode";
     static final String KEY_DELETED_PRESETS = "deleted_presets";
-    final Map<String, Button> bottomNavButtons = new HashMap<>();
 
     @Override
     protected void attachBaseContext(android.content.Context newBase) {
@@ -143,8 +144,8 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         EdgeToEdge.enable(
                 this,
-                SystemBarStyle.dark(R20UiFactory.COLOR_BG_DARK),
-                SystemBarStyle.dark(R20UiFactory.COLOR_BG_DARK)
+                SystemBarStyle.light(Parchment.BG, Parchment.INK),
+                SystemBarStyle.light(Parchment.CARD, Parchment.INK)
         );
         super.onCreate(savedInstanceState);
         AppDiagnostics.startupBegin();
@@ -153,7 +154,7 @@ public class MainActivity extends AppCompatActivity {
         diceTray = new DiceTrayDialog(this);
         setupActivityLaunchers();
         uiOptions = UiOptions.load(this);
-        isEditMode = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_EDIT_MODE, true);
+        isEditMode = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_EDIT_MODE, false); // lecture par défaut (maquette)
         DisplayProfile displayProfile = DisplayProfile.load(this);
         R20UiFactory.minTouchTargetDp = displayProfile.minTouchDp;
         buildRootLayout();
@@ -271,10 +272,9 @@ public class MainActivity extends AppCompatActivity {
 
         LinearLayout paperWrapper = new LinearLayout(this);
         paperWrapper.setOrientation(LinearLayout.VERTICAL);
-        paperWrapper.setPadding(
-                R20UiFactory.dp(this, 8), R20UiFactory.dp(this, 8),
-                R20UiFactory.dp(this, 8), R20UiFactory.dp(this, 16)
-        );
+        int margin = R20UiFactory.dp(this, Parchment.MARGIN_DP);
+        paperWrapper.setPadding(margin, R20UiFactory.dp(this, 12), margin, 0);
+        paperWrapper.addView(nav.buildFicheTabs());
 
         sheetContainer = R20UiFactory.createR20SheetContainer(this);
         identityBlock = buildIdentityHeaderBlock();
@@ -300,8 +300,9 @@ public class MainActivity extends AppCompatActivity {
         tabContentContainer.addView(sectionCompendium,
                 new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        tabContentContainer.addView(nav.buildDiceFab());
         root.addView(tabContentContainer, contentLp);
-        root.addView(buildBottomNavBar());
+        root.addView(nav.buildBottomNav());
         setContentView(root);
     }
 
@@ -364,46 +365,6 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    View buildBottomNavBar() {
-        LinearLayout nav = new LinearLayout(this);
-        nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.setBackgroundColor(R20UiFactory.COLOR_BG_DARK);
-        nav.setPadding(
-                R20UiFactory.dp(this, 4), R20UiFactory.dp(this, 6),
-                R20UiFactory.dp(this, 4), R20UiFactory.dp(this, 6)
-        );
-
-        String[][] tabs = {
-                {"stats", getString(R.string.nav_stats)},
-                {"combat", getString(R.string.nav_combat)},
-                {"traits", getString(R.string.nav_bio)},
-                {"spells", getString(R.string.nav_spells)},
-                {"compendium", getString(R.string.nav_compendium)}
-        };
-        for (String[] t : tabs) {
-            final String key = t[0];
-            Button btn = new Button(this);
-            btn.setText(t[1]);
-            btn.setAllCaps(false);
-            btn.setTextSize(10f);
-            btn.setTypeface(null, Typeface.BOLD);
-            btn.setOnClickListener(v -> switchMobileTab(key));
-            bottomNavButtons.put(key, btn);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.setMargins(R20UiFactory.dp(this, 2), 0, R20UiFactory.dp(this, 2), 0);
-            nav.addView(btn, lp);
-        }
-
-        Button diceBtn = R20UiFactory.createPillButton(this, getString(R.string.nav_dice), 0xFF27272A, 0xFFFCD34D, 0xFFB45309);
-        diceBtn.setTextSize(10f);
-        diceBtn.setOnClickListener(v -> diceTray.show());
-        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        dLp.setMargins(R20UiFactory.dp(this, 2), 0, R20UiFactory.dp(this, 2), 0);
-        nav.addView(diceBtn, dLp);
-
-        return nav;
-    }
-
     void switchMobileTab(String tab) {
         activeMobileTab = tab;
         boolean isCompendium = "compendium".equals(tab);
@@ -420,23 +381,18 @@ public class MainActivity extends AppCompatActivity {
             sectionTraits.setVisibility("traits".equals(tab) ? View.VISIBLE : View.GONE);
             sectionSpells.setVisibility("spells".equals(tab) ? View.VISIBLE : View.GONE);
             if (identityBlock != null) {
+                // Champs d'identité détaillés : en mode édition seulement (la carte du Résumé les affiche).
                 boolean everywhere = uiOptions != null && uiOptions.isEnabled(UiOptions.Flag.IDENTITY_ON_ALL_TABS);
-                identityBlock.setVisibility(EffectsDialogs.visibleIf(everywhere || "stats".equals(tab)));
+                boolean onTab = everywhere ? NavigationController.isFicheTab(tab) : "stats".equals(tab);
+                identityBlock.setVisibility(EffectsDialogs.visibleIf(isEditMode && onTab));
+            }
+            // Carte d'identité du Résumé en lecture ; en édition, les champs la remplacent.
+            if (summary.identityCard != null) {
+                summary.identityCard.setVisibility(EffectsDialogs.visibleIf(!isEditMode && "stats".equals(tab)));
             }
         }
 
-        for (Map.Entry<String, Button> entry : bottomNavButtons.entrySet()) {
-            boolean active = entry.getKey().equals(tab);
-            Button b = entry.getValue();
-            b.setBackground(R20UiFactory.roundedBox(
-                    this,
-                    active ? R20UiFactory.COLOR_HEADER_DARK : Color.TRANSPARENT,
-                    active ? 0xFF3F3F46 : Color.TRANSPARENT,
-                    active ? 1 : 0,
-                    8
-            ));
-            b.setTextColor(active ? 0xFFF87171 : 0xFFA1A1AA);
-        }
+        nav.updateSelection(tab);
     }
 
     void loadCharacterIntoUI(CharacterSheet c) {
@@ -533,7 +489,10 @@ public class MainActivity extends AppCompatActivity {
         for (String k : CharacterSheet.ABILITY_KEYS) {
             int mod = CharacterSheet.getAbilityMod(currentCharacter.getAbility(k));
             TextView oval = abilityModOvals.get(k);
-            if (oval != null) oval.setText(CharacterSheet.formatSigned(mod));
+            if (oval != null) {
+                oval.setText(CharacterSheet.formatSigned(mod));
+                oval.setTextColor(Parchment.modifierColor(mod));
+            }
 
             boolean isProf = Boolean.TRUE.equals(currentCharacter.saveProfs.get(k));
             TextView sTv = saveTotals.get(k);
@@ -565,18 +524,19 @@ public class MainActivity extends AppCompatActivity {
             tvSpellDc.setText("DD : —");
             tvSpellAtk.setText("Attaque : —");
         }
+        summary.refresh();
     }
 
     void updateInspirationButton() {
         boolean active = currentCharacter != null && currentCharacter.inspiration;
         btnInspiration.setBackground(R20UiFactory.roundedBox(
                 this,
-                active ? 0xFFFBBF24 : 0xFFF4F4F5,
-                active ? 0xFFD97706 : 0xFFA1A1AA,
+                active ? 0xFFFBBF24 : Parchment.SURFACE,
+                active ? 0xFFD97706 : Parchment.HINT,
                 2,
                 999
         ));
-        btnInspiration.setTextColor(active ? 0xFF18181B : 0xFFA1A1AA);
+        btnInspiration.setTextColor(active ? Parchment.INK : Parchment.HINT);
     }
 
     void updateXpBar() {
@@ -599,6 +559,7 @@ public class MainActivity extends AppCompatActivity {
 
     void updateHpBar() {
         combatTab.updateHpBar();
+        summary.refresh();
     }
 
     void renderAttacksList() {
@@ -615,6 +576,7 @@ public class MainActivity extends AppCompatActivity {
 
     void renderSpellsList() {
         spellsTab.renderSpellsList();
+        summary.refresh();
     }
 
 
@@ -626,6 +588,7 @@ public class MainActivity extends AppCompatActivity {
 
     void refreshStatusBand() {
         combatTab.refreshStatusBand();
+        summary.refresh();
     }
 
     void refreshPactSlots() {
@@ -640,6 +603,7 @@ public class MainActivity extends AppCompatActivity {
 
     void renderResources() {
         combatTab.renderResources();
+        summary.refresh();
     }
 
     void refreshPreparedCounter() {
@@ -791,6 +755,7 @@ public class MainActivity extends AppCompatActivity {
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putBoolean(KEY_EDIT_MODE, isEditMode).apply();
         styleEditModeButton();
         applyEditModeToSheet();
+        if (activeMobileTab != null) switchMobileTab(activeMobileTab);
         renderAttacksList();
         renderEquipmentList();
         renderFeaturesList();
@@ -804,12 +769,12 @@ public class MainActivity extends AppCompatActivity {
         btnEditMode.setContentDescription(isEditMode ? "Mode édition (toucher pour verrouiller)" : "Mode lecture (toucher pour modifier)");
         btnEditMode.setBackground(R20UiFactory.roundedBox(
                 this,
-                isEditMode ? 0xFF451A03 : 0xFF27272A,
-                isEditMode ? 0xFFB45309 : 0xFF3F3F46,
+                isEditMode ? Parchment.ACCENT_TINT : Parchment.CARD,
+                isEditMode ? Parchment.ACCENT_SOFT : Parchment.BORDER,
                 1,
                 999
         ));
-        btnEditMode.setTextColor(isEditMode ? 0xFFFCD34D : 0xFFA1A1AA);
+        btnEditMode.setTextColor(Parchment.INK);
     }
 
     void applyEditModeToSheet() {
@@ -1209,5 +1174,6 @@ public class MainActivity extends AppCompatActivity {
         spinnerCharacters.setAdapter(adapter);
         if (!labels.isEmpty()) spinnerCharacters.setSelection(sel, false);
         isBindingUI = previousBinding;
+        header.refreshAvatar();
     }
 }
