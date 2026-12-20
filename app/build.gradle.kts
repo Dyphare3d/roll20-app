@@ -5,13 +5,13 @@ plugins {
 android {
     namespace = "com.roll20app.vttvault"
     compileSdk {
-        version = release(36)
+        version = release(37)
     }
 
     defaultConfig {
         applicationId = "com.roll20app.vttvault"
         minSdk = 24
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 1
         versionName = "1.0"
 
@@ -37,11 +37,12 @@ dependencies {
     implementation(libs.appcompat)
     implementation(libs.material)
     implementation(libs.activity)
-    implementation(libs.constraintlayout)
     testImplementation(libs.junit)
+    // Vraie implémentation org.json pour les tests JVM (android.jar n'en fournit que des stubs).
+    testImplementation(libs.json)
     androidTestImplementation(libs.ext.junit)
     androidTestImplementation(libs.espresso.core)
-    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    implementation(libs.pdfbox.android)
     // OCR hors ligne (modèle latin embarqué dans l'APK) pour les PDF sans texte
-    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation(libs.mlkit.text.recognition)
 }
