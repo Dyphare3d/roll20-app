@@ -304,3 +304,44 @@ Nouvelles options d'affichage :
 | Crashs (logcat, 2 appareils) | 0 |
 
 Compatibilité : format JSON des fiches inchangé ; nouvelles préférences (`edit_mode`, `ui_opt_*`) avec des valeurs par défaut sûres.
+
+## 9. Branche `design` : thème « Parchemin moderne » (20/12/2026)
+
+La branche `design` part de `new_features`. Elle applique la maquette « D&D Sheet — Spécification design : Parchemin moderne ».
+
+### Ce qui correspond à la maquette
+
+| Élément de la maquette | Mise en œuvre |
+|---|---|
+| Palette (fond #F4EFE6, cartes #FCF9F3, bordures #D8CEBC, bordeaux #8B2635, vert #2E6F40, encre #1F1D1A, sépia #5E584F) | `Parchment.java` est la source unique des couleurs. Les constantes `R20UiFactory.COLOR_*` et les gris des dialogues pointent vers ces couleurs. Le thème Material3 est clair, et les `AlertDialog` ont un accent bordeaux. |
+| Barre d'outils : nom, portrait 48 dp, ⋮ | `HeaderController` affiche le logo et « D&D Sheet » en serif, le bouton lecture/édition, un avatar à initiales (il ouvre le choix de fiche) et ⋮. |
+| Carte d'identité : nom serif, « Race • Classe • Niv. », sous-classe, puce Concentration | `SummaryController.buildIdentityCard()`, avec les textes de `SheetSummary`. |
+| Cartes CA / PV / Maîtrise / Sagesse passive | `buildStatCards()`. Le sous-titre de la CA indique l'armure et le bouclier. Les PV s'affichent « 41 / 41 », et un toucher ouvre le calculateur. |
+| Grille d'attributs 3×2 | `createAbilityCard` affiche l'abréviation (FOR…CHA), le score en serif et le modificateur coloré (vert si positif, bordeaux si négatif). |
+| Canalisation, sorts préparés, emplacements ☒ | `buildResourcesCard()`. Chaque case d'emplacement se touche pour la cocher ou la libérer. |
+| Bouton d20 de 56 dp | `NavigationController.buildDiceFab()` ouvre le lanceur de dés. Il est masqué sur le Compendium. |
+| Barre de navigation : Fiche, Sorts (n), Compendium, Conditions (n) | `buildBottomNav()` : icônes vectorielles, indicateur supérieur, compteurs dynamiques. |
+| Marges 16 dp, rayon 12 dp, zones tactiles de 48 dp minimum, chiffres tabulaires | Constantes `Parchment.*_DP` et `Parchment.tabular()`. |
+
+### Choix d'interprétation
+
+- **Fiche** regroupe trois sous-onglets segmentés, **Résumé / Combat / Bio**. Ils remplacent les anciens onglets Stats, Combat et Bio de la barre du bas.
+- **Conditions** ouvre le panneau Effets & Malus existant, au lieu d'un nouvel écran. Le compteur affiche le nombre de conditions actives.
+- **Dés** : l'entrée de la barre du bas est remplacée par le bouton flottant d20.
+- **Mode lecture par défaut** sur une nouvelle installation. Les champs d'identité ne s'affichent qu'en mode édition. Une préférence `edit_mode` déjà enregistrée est respectée.
+- **Raccourcis d'en-tête** (`HEADER_ACTIONS`) désactivés par défaut. Ils restent accessibles dans le menu ⋮ et réactivables dans les options.
+- **La lecture rapide reste sombre** : c'est un mode table à fort contraste.
+- **Polices** : serif système (Noto Serif) pour les titres et sans-serif système pour le corps. Aucune police n'est embarquée, ce qui évite d'alourdir l'APK et de dépendre d'une licence.
+- **Le thème sombre (`values-night`) est supprimé** : la maquette est un parchemin clair.
+
+### Vérifications
+
+| Contrôle | Résultat |
+|---|---|
+| `testDebugUnitTest` | 145 tests, 0 échec. Nouveau `ParchmentSummaryTest` (11 tests) : identité, sous-classe, cases d'emplacements, ressources, CA, initiales, navigation, abréviations, couleurs. |
+| `connectedDebugAndroidTest` (émulateur) | 12 / 12. Tests adaptés : contentDescription « Onglet Compendium » et « Lancer les dés », initiative par ⋮ → Partie, carte d'identité en mode lecture. |
+| `lintDebug` | **No issues found** |
+| Contrôle visuel (émulateur) | Résumé, Combat, Bio, Sorts, Compendium, lanceur de dés, menu ⋮, choix de fiche, panneau Conditions, mode édition : conformes. |
+| Installation et lancement (émulateur + téléphone) | OK, 0 crash dans logcat. |
+
+Compatibilité : format JSON des fiches inchangé. Aucune signature publique utilisée par `MainActivity` n'est cassée.
