@@ -4,6 +4,7 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -30,9 +31,12 @@ final class StatsTabController {
     LinearLayout buildStatsSection() {
         LinearLayout col = new LinearLayout(a);
         col.setOrientation(LinearLayout.VERTICAL);
+        // Résumé (maquette Parchemin moderne) : identité, CA / PV / Maîtrise / Sagesse passive.
+        col.addView(a.summary.buildIdentityCard());
+        col.addView(a.summary.buildStatCards());
 
         GridLayout abilitiesGrid = new GridLayout(a);
-        abilitiesGrid.setColumnCount(3);
+        abilitiesGrid.setColumnCount(ResponsiveLayout.abilityColumns(ResponsiveLayout.widthDp(a), ResponsiveLayout.fontScale(a)));
         for (int i = 0; i < CharacterSheet.ABILITY_KEYS.length; i++) {
             final String key = CharacterSheet.ABILITY_KEYS[i];
             final String label = CharacterSheet.ABILITY_LABELS[i];
@@ -73,6 +77,7 @@ final class StatsTabController {
             abilitiesGrid.addView(card, lp);
         }
         col.addView(abilitiesGrid);
+        col.addView(a.summary.buildResourcesCard());
 
         LinearLayout profBox = R20UiFactory.createR20Box(a);
         LinearLayout profRow = new LinearLayout(a);
@@ -84,7 +89,7 @@ final class StatsTabController {
         a.tvProfBox.setTypeface(null, Typeface.BOLD);
         a.tvProfBox.setTextColor(R20UiFactory.COLOR_INK);
         a.tvProfBox.setGravity(Gravity.CENTER);
-        a.tvProfBox.setBackground(R20UiFactory.roundedBox(a, 0xFFFAFAFA, R20UiFactory.COLOR_BORDER, 1, 999));
+        a.tvProfBox.setBackground(R20UiFactory.roundedBox(a, Parchment.CARD, R20UiFactory.COLOR_BORDER, 1, 999));
         profRow.addView(a.tvProfBox, new LinearLayout.LayoutParams(
                 R20UiFactory.dp(a, 32), R20UiFactory.dp(a, 32)
         ));
@@ -96,6 +101,7 @@ final class StatsTabController {
         profLbl.setTextColor(R20UiFactory.COLOR_BORDER);
         profRow.addView(profLbl);
         profBox.addView(profRow);
+        profBox.setVisibility(View.GONE); // affiché dans les cartes du Résumé
         col.addView(profBox);
 
         LinearLayout savesBox = R20UiFactory.createR20Box(a);
@@ -200,7 +206,7 @@ final class StatsTabController {
         a.tvPassivePerception.setTypeface(null, Typeface.BOLD);
         a.tvPassivePerception.setTextColor(R20UiFactory.COLOR_INK);
         a.tvPassivePerception.setGravity(Gravity.CENTER);
-        a.tvPassivePerception.setBackground(R20UiFactory.roundedBox(a, 0xFFFAFAFA, 0xFF27272A, 2, 999));
+        a.tvPassivePerception.setBackground(R20UiFactory.roundedBox(a, Parchment.CARD, Parchment.BORDER, 2, 999));
         passRow.addView(a.tvPassivePerception, new LinearLayout.LayoutParams(
                 R20UiFactory.dp(a, 34), R20UiFactory.dp(a, 34)
         ));
@@ -212,6 +218,7 @@ final class StatsTabController {
         passLbl.setTextColor(R20UiFactory.COLOR_BORDER);
         passRow.addView(passLbl);
         passBox.addView(passRow);
+        passBox.setVisibility(View.GONE); // affiché dans les cartes du Résumé
         col.addView(passBox);
 
         LinearLayout otherProfBox = R20UiFactory.createR20Box(a);
@@ -244,7 +251,7 @@ final class StatsTabController {
     /** Jet de d20 contextuel : maîtrise déjà incluse dans {@code mod}, conditions appliquées. */
     void rollCheck(String label, int mod, RulesEngine.RollKind kind, String abilityKey) {
         if (a.currentCharacter == null) return;
-        RulesEngine.RollAdjust adj = RulesEngine.conditionAdjust(a.currentCharacter.conditions, kind, abilityKey);
+        RulesEngine.RollAdjust adj = a.currentCharacter.rollAdjust(kind, abilityKey);
         // Attaques : seuil de critique du personnage (19 / 18 pour le Champion).
         int crit = kind == RulesEngine.RollKind.ATTACK ? RulesEngine.critThreshold(a.currentCharacter) : 20;
         a.diceTray.rollD20(label, mod, adj, crit);

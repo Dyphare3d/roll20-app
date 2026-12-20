@@ -15,10 +15,10 @@ import android.view.View;
  * tactile minimale de 48 dp aux boutons (recommandation Android / Material).
  */
 public enum DisplayProfile {
-    STANDARD("Standard", 1.0f, false, 48),
+    STANDARD("Confort (par défaut)", 1.0f, false, 48),
     COMPACT("Compact (texte réduit, zones tactiles 48 dp conservées)", 0.9f, false, 48),
-    COMFORT("Confort (texte agrandi)", 1.15f, false, 48),
-    HIGH_CONTRAST("Contraste élevé (texte agrandi + contraste renforcé)", 1.15f, true, 48);
+    COMFORT("Texte agrandi (+15 %)", 1.15f, false, 48),
+    HIGH_CONTRAST("Texte agrandi + contraste élevé", 1.15f, true, 48);
 
     public static final String PREFS_NAME = "vtt_vault_native_prefs";
     public static final String KEY = "display_profile";

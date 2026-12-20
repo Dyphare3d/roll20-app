@@ -123,7 +123,7 @@ public class LevelUpDialog {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(R20UiFactory.dp(context, 16), R20UiFactory.dp(context, 16),
                 R20UiFactory.dp(context, 16), R20UiFactory.dp(context, 16));
-        root.setBackground(R20UiFactory.roundedBox(context, R20UiFactory.COLOR_PAPER, 0xFF27272A, 2, 14));
+        root.setBackground(R20UiFactory.roundedBox(context, R20UiFactory.COLOR_PAPER, Parchment.BORDER, 2, 14));
         scroll.addView(root);
 
         TextView title = new TextView(context);
@@ -187,7 +187,7 @@ public class LevelUpDialog {
 
         tvMulticlassWarning = new TextView(context);
         tvMulticlassWarning.setTextSize(11f);
-        tvMulticlassWarning.setTextColor(0xFFB45309);
+        tvMulticlassWarning.setTextColor(Parchment.GOLD_INK);
         tvMulticlassWarning.setPadding(0, 0, 0, R20UiFactory.dp(context, 4));
         classBox.addView(tvMulticlassWarning);
 
@@ -208,7 +208,7 @@ public class LevelUpDialog {
         classBox.addView(tvSubclassInfo);
 
         btnCorrectSubclass = R20UiFactory.createPillButton(context, "✎ Corriger la sous-classe verrouillée",
-                0xFFFEF3C7, 0xFF92400E, 0xFFF59E0B);
+                Parchment.GOLD_TINT, Parchment.GOLD_INK, Parchment.GOLD_BORDER);
         btnCorrectSubclass.setTextSize(11f);
         btnCorrectSubclass.setVisibility(View.GONE);
         btnCorrectSubclass.setOnClickListener(v -> confirmSubclassCorrection());
@@ -260,7 +260,7 @@ public class LevelUpDialog {
         tvHpPreview.setTextColor(R20UiFactory.COLOR_R20_RED);
         hpPreviewRow.addView(tvHpPreview, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button btnRerollHp = R20UiFactory.createPillButton(context, "🎲 Lancer", R20UiFactory.COLOR_R20_RED, Color.WHITE, 0xFFDC2626);
+        Button btnRerollHp = R20UiFactory.createPillButton(context, "🎲 Lancer", R20UiFactory.COLOR_R20_RED, Color.WHITE, Parchment.ACCENT_DARK);
         btnRerollHp.setOnClickListener(v -> {
             rbRoll.setChecked(true);
             int die = getSelectedDieSides();
@@ -348,11 +348,11 @@ public class LevelUpDialog {
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnRow.setPadding(0, R20UiFactory.dp(context, 8), 0, 0);
 
-        Button btnCancel = R20UiFactory.createPillButton(context, "Annuler", 0xFFE4E4E7, R20UiFactory.COLOR_INK, 0xFFA1A1AA);
+        Button btnCancel = R20UiFactory.createPillButton(context, "Annuler", Parchment.SURFACE, R20UiFactory.COLOR_INK, Parchment.HINT);
         btnCancel.setOnClickListener(v -> dialog.dismiss());
 
         Button btnConfirm = R20UiFactory.createPillButton(context, "Valider (Total " + totalNextLevel + "/20)",
-                R20UiFactory.COLOR_R20_RED, Color.WHITE, 0xFF7F1D1D);
+                R20UiFactory.COLOR_R20_RED, Color.WHITE, Parchment.ACCENT_DARK);
         btnConfirm.setOnClickListener(v -> {
             if (isSubclassChoiceMissing()) {
                 Toast.makeText(context, "Choisissez une sous-classe : elle est obligatoire au niveau "
@@ -510,7 +510,7 @@ public class LevelUpDialog {
                     .append(nextClassLvl).append(" sont chargées automatiquement.");
         } else if (subclassCorrection) {
             sb.append("✎ Correction : « ").append(existing).append(" » sera remplacée. Les capacités déjà sur la fiche ne sont pas retirées.");
-            color = 0xFFB45309;
+            color = Parchment.GOLD_INK;
         } else if (nextClassLvl < unlock) {
             sb.append("Sous-classe de ").append(selectedClass).append(" : choix au niveau ").append(unlock)
                     .append(" de classe (ce niveau : ").append(nextClassLvl).append(").");
@@ -521,7 +521,7 @@ public class LevelUpDialog {
         } else {
             sb.append("⚠️ Rattrapage : la sous-classe aurait dû être choisie au niveau ").append(unlock)
                     .append(". Les capacités des niveaux ").append(unlock).append(" à ").append(nextClassLvl).append(" seront proposées.");
-            color = 0xFFB45309;
+            color = Parchment.GOLD_INK;
         }
         String chosen = selectedSubclassName();
         Dnd5eCompendium.SubclassDefinition sd = Dnd5eCompendium.getSubclassDef(selectedClass, chosen);

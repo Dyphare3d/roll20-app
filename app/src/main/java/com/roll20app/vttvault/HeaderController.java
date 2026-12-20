@@ -31,72 +31,167 @@ final class HeaderController {
         this.a = a;
     }
 
+    /**
+     * Barre d'outils « parchemin » : logo + « D&D Sheet » (serif), mode édition, avatar de la fiche
+     * (48 dp, ouvre le choix de fiche) et menu ⋮. Raccourcis optionnels en dessous.
+     */
     View buildTopHeader() {
         LinearLayout header = new LinearLayout(a);
         header.setOrientation(LinearLayout.VERTICAL);
-        header.setBackgroundColor(R20UiFactory.COLOR_HEADER_DARK);
-        header.setPadding(
-                R20UiFactory.dp(a, 10), R20UiFactory.dp(a, 8),
-                R20UiFactory.dp(a, 10), R20UiFactory.dp(a, 8)
-        );
+        header.setBackgroundColor(Parchment.BG);
 
         LinearLayout row1 = new LinearLayout(a);
         row1.setOrientation(LinearLayout.HORIZONTAL);
         row1.setGravity(Gravity.CENTER_VERTICAL);
+        int vPad = ResponsiveLayout.isShort(ResponsiveLayout.config(a).screenHeightDp) ? 2 : 6;
+        row1.setPadding(R20UiFactory.dp(a, Parchment.MARGIN_DP), R20UiFactory.dp(a, vPad),
+                R20UiFactory.dp(a, 8), R20UiFactory.dp(a, vPad));
 
-        android.widget.ImageView badgeD20 = new android.widget.ImageView(a);
-        badgeD20.setImageResource(R.drawable.ic_logo_dnd_sheet);
-        badgeD20.setContentDescription(a.getString(R.string.app_name));
+        android.widget.ImageView logo = new android.widget.ImageView(a);
+        logo.setImageResource(R.drawable.ic_logo_dnd_sheet);
+        logo.setContentDescription(a.getString(R.string.app_name));
         LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(
-                R20UiFactory.dp(a, 32), R20UiFactory.dp(a, 32)
-        );
-        iconLp.rightMargin = R20UiFactory.dp(a, 8);
-        row1.addView(badgeD20, iconLp);
+                R20UiFactory.dp(a, 30), R20UiFactory.dp(a, 30));
+        iconLp.rightMargin = R20UiFactory.dp(a, 10);
+        row1.addView(logo, iconLp);
 
-        LinearLayout brandCol = new LinearLayout(a);
-        brandCol.setOrientation(LinearLayout.VERTICAL);
         TextView brandTitle = new TextView(a);
         brandTitle.setText(R.string.app_name);
-        brandTitle.setTypeface(Typeface.SERIF, Typeface.BOLD);
-        brandTitle.setTextColor(Color.WHITE);
+        brandTitle.setTextColor(Parchment.INK);
+        ResponsiveLayout.chromeText(brandTitle, 20f);
+        Parchment.serif(brandTitle);
+        // Petit écran : logo seul (le titre passerait sur deux lignes) ; la place reste réservée.
+        if (!ResponsiveLayout.showBrandTitle(ResponsiveLayout.widthDp(a), ResponsiveLayout.fontScale(a))) {
+            brandTitle.setVisibility(View.INVISIBLE);
+        }
+        row1.addView(brandTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        brandTitle.setTextSize(11f);
-        brandCol.addView(brandTitle);
-        brandCol.addView(buildCharacterSpinner(), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, R20UiFactory.dp(a, 40)));
-        row1.addView(brandCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // Badge malus (option) : masqué tant qu'aucune condition n'est active.
+        effectsBadge = R20UiFactory.createPillButton(a, "", Parchment.GOLD_TINT, Parchment.GOLD_INK, Parchment.GOLD_BORDER);
+        effectsBadge.setMinWidth(0);
+        effectsBadge.setMinimumWidth(R20UiFactory.dp(a, Parchment.TOUCH_DP));
+        effectsBadge.setVisibility(View.GONE);
+        effectsBadge.setOnClickListener(v -> EffectsDialogs.showEffectsPanel(a, a.currentCharacter, a::refreshAfterSession));
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, R20UiFactory.dp(a, Parchment.TOUCH_DP));
+        badgeLp.rightMargin = R20UiFactory.dp(a, 6);
+        row1.addView(effectsBadge, badgeLp);
 
-        // Mode édition : simple icône (✏️ édition / 🔒 lecture), l'état est mémorisé.
-        a.btnEditMode = R20UiFactory.createPillButton(a, "✏️", 0xFF451A03, 0xFFFCD34D, 0xFFB45309);
+        // Mode édition : icône (✏️ édition / 🔒 lecture), l'état est mémorisé.
+        a.btnEditMode = R20UiFactory.createPillButton(a, "✏️", Parchment.CARD, Parchment.INK, Parchment.BORDER);
         a.btnEditMode.setOnClickListener(v -> a.toggleEditMode());
         a.btnEditMode.setOnLongClickListener(v -> {
             Toast.makeText(a, a.isEditMode ? "Mode édition" : "Mode lecture (fiche verrouillée)", Toast.LENGTH_SHORT).show();
             return true;
         });
-        LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(
-                R20UiFactory.dp(a, DisplayProfile.MIN_TOUCH_DP), R20UiFactory.dp(a, DisplayProfile.MIN_TOUCH_DP));
-        editLp.leftMargin = R20UiFactory.dp(a, 8);
-        row1.addView(a.btnEditMode, editLp);
+        int touch = R20UiFactory.dp(a, Parchment.TOUCH_DP);
+        row1.addView(a.btnEditMode, new LinearLayout.LayoutParams(touch, touch));
 
-        Button btnMenu = R20UiFactory.createPillButton(a, "⋮", 0xFF27272A, Color.WHITE, 0xFF3F3F46);
+        // Avatar de la fiche (initiales) : ouvre le choix de fiche.
+        avatar = new TextView(a);
+        avatar.setGravity(Gravity.CENTER);
+        avatar.setTextColor(Color.WHITE);
+        avatar.setTextSize(15f);
+        Parchment.serif(avatar);
+        avatar.setBackground(R20UiFactory.roundedBox(a, Parchment.ACCENT, Parchment.ACCENT_DARK, 2, 999));
+        avatar.setContentDescription("Choisir la fiche");
+        avatar.setOnClickListener(v -> showCharacterPicker());
+        LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(touch, touch);
+        avLp.leftMargin = R20UiFactory.dp(a, 8);
+        row1.addView(avatar, avLp);
+
+        Button btnMenu = new Button(a);
+        btnMenu.setText("⋮");
+        btnMenu.setTextSize(20f);
+        btnMenu.setTextColor(Parchment.INK);
+        btnMenu.setBackgroundColor(Color.TRANSPARENT);
         btnMenu.setContentDescription("Menu");
-        LinearLayout.LayoutParams menuLp = new LinearLayout.LayoutParams(
-                R20UiFactory.dp(a, DisplayProfile.MIN_TOUCH_DP), R20UiFactory.dp(a, DisplayProfile.MIN_TOUCH_DP)
-        );
-        menuLp.leftMargin = R20UiFactory.dp(a, 6);
+        btnMenu.setMinWidth(0);
+        btnMenu.setMinimumWidth(0);
         btnMenu.setOnClickListener(v -> a.showQuickActionsDialog());
-        row1.addView(btnMenu, menuLp);
+        // Appui long sur ⋮ : accès direct au panneau Options & Affichage (thème, mode, densité).
+        btnMenu.setOnLongClickListener(v -> {
+            a.openUiOptions();
+            return true;
+        });
+        row1.addView(btnMenu, new LinearLayout.LayoutParams(touch, touch));
 
         header.addView(row1);
+        buildCharacterSpinner(); // conservé (hors écran) pour la liste et la sélection des fiches
         a.headerActionBar = buildHeaderActionBar();
+        a.headerActionBar.setPadding(R20UiFactory.dp(a, 12), 0, R20UiFactory.dp(a, 12), R20UiFactory.dp(a, 6));
         header.addView(a.headerActionBar);
+
+        View divider = new View(a);
+        divider.setBackgroundColor(Parchment.BORDER);
+        header.addView(divider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, R20UiFactory.dp(a, 1)));
         return header;
     }
 
-    /** Sélecteur de fiche (intégré à la ligne de marque : plus de rangée dédiée ni de bouton Importer, qui reste dans le menu ⋮). */
+    TextView avatar;
+    Button effectsBadge;
+
+    /** Badge « ⚠️ N » de l'en-tête : visible seulement avec l'option et au moins un malus actif. */
+    void refreshEffectsBadge() {
+        if (effectsBadge == null) return;
+        int n = a.currentCharacter != null ? a.currentCharacter.conditions.size() : 0;
+        boolean show = n > 0 && a.uiOptions != null && a.uiOptions.isEnabled(UiOptions.Flag.HEADER_EFFECTS_BADGE);
+        effectsBadge.setText(headerBadgeText(n));
+        effectsBadge.setContentDescription(n + " malus actif" + (n > 1 ? "s" : ""));
+        effectsBadge.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    static String headerBadgeText(int conditions) {
+        return conditions > 0 ? "⚠️ " + conditions : "";
+    }
+
+    /** Initiales de la fiche courante dans l'avatar. */
+    void refreshAvatar() {
+        if (avatar == null || a.currentCharacter == null) return;
+        avatar.setText(initials(a.currentCharacter.name));
+    }
+
+    static String initials(String name) {
+        if (name == null || name.trim().isEmpty()) return "?";
+        String[] parts = name.trim().split("\\s+");
+        StringBuilder sb = new StringBuilder();
+        for (String p : parts) {
+            if (p.isEmpty()) continue;
+            sb.appendCodePoint(Character.toUpperCase(p.codePointAt(0)));
+            if (sb.length() >= 2) break;
+        }
+        return sb.toString();
+    }
+
+    /** Choix de la fiche active (remplace le menu déroulant de l'en-tête). */
+    void showCharacterPicker() {
+        if (a.isFinishing() || a.isDestroyed()) return;
+        int n = a.savedCharacters.size();
+        String[] labels = new String[n + 1];
+        int checked = -1;
+        for (int i = 0; i < n; i++) {
+            CharacterSheet c = a.savedCharacters.get(i);
+            labels[i] = c.name + "  •  Niv. " + c.getTotalLevel();
+            if (a.currentCharacter != null && c.id.equals(a.currentCharacter.id)) checked = i;
+        }
+        labels[n] = "＋ Nouvelle fiche vierge";
+        new android.app.AlertDialog.Builder(a)
+                .setTitle("Fiches")
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    d.dismiss();
+                    if (which == n) {
+                        a.loadCharacterIntoUI(new CharacterSheet("char_" + System.currentTimeMillis()));
+                    } else if (which >= 0 && which < n) {
+                        CharacterSheet sel = a.savedCharacters.get(which);
+                        if (a.currentCharacter == null || !sel.id.equals(a.currentCharacter.id)) a.loadCharacterIntoUI(sel);
+                    }
+                })
+                .setNegativeButton("Fermer", null)
+                .show();
+    }
+
+    /** Sélecteur de fiche (liste et sélection ; l'affichage passe par l'avatar). */
     View buildCharacterSpinner() {
         a.spinnerCharacters = new Spinner(a);
-        a.spinnerCharacters.setBackground(R20UiFactory.roundedBox(a, 0xFF27272A, 0xFF3F3F46, 1, 8));
         a.spinnerCharacters.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
@@ -133,7 +228,7 @@ final class HeaderController {
                 {"👁", a.getString(R.string.action_quick_view), "quick"}, {"⚔", a.getString(R.string.action_initiative), "init"},
                 {"📓", a.getString(R.string.action_notebook), "notes"}};
         for (String[] d : defs) {
-            Button b = R20UiFactory.createPillButton(a, d[0], 0xFF27272A, Color.WHITE, 0xFF3F3F46);
+            Button b = R20UiFactory.createPillButton(a, d[0], Parchment.CARD, Parchment.INK, Parchment.BORDER);
             b.setTextSize(15f);
             b.setContentDescription(d[1]);
             b.setMinimumHeight(R20UiFactory.dp(a, DisplayProfile.MIN_TOUCH_DP));

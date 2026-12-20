@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Thème clair « Parchemin moderne » (miroir de Parchment.apply(false)). -->
+    <color name="sheet_bg">#F4EFE6</color>
+    <color name="sheet_card">#FCF9F3</color>
+    <color name="sheet_border">#D8CEBC</color>
+    <color name="sheet_accent">#8B2635</color>
+    <color name="sheet_accent_tint">#F5E6E3</color>
+    <color name="sheet_accent_dark">#6E1D29</color>
+    <color name="sheet_green">#2E6F40</color>
+    <color name="sheet_ink">#1F1D1A</color>
+    <color name="sheet_muted">#5E584F</color>
+</resources>

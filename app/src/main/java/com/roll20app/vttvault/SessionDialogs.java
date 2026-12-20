@@ -105,7 +105,7 @@ public final class SessionDialogs {
         int conMod = CharacterSheet.getAbilityMod(s.getAbility("con"));
         for (Integer sides : pool.keySet()) {
             Button b = R20UiFactory.createPillButton(a, "🎲 Dépenser 1 d" + sides + " (" + CharacterSheet.formatSigned(conMod) + " CON)",
-                    R20UiFactory.COLOR_R20_RED_TINT, R20UiFactory.COLOR_R20_RED, 0xFFFCA5A5);
+                    R20UiFactory.COLOR_R20_RED_TINT, Parchment.ACCENT_INK, Parchment.ACCENT_SOFT);
             b.setOnClickListener(v -> {
                 if (s.getAvailableHitDice() <= 0) {
                     Toast.makeText(a, "Plus aucun dé de vie disponible", Toast.LENGTH_SHORT).show();
@@ -203,7 +203,7 @@ public final class SessionDialogs {
                         + " (max(10, dégâts / 2)), modificateur " + CharacterSheet.formatSigned(mod) + ".")
                 .setPositiveButton("🎲 JDS Constitution (DD " + dc + ")", (d, w) -> {
                     if (tray == null) return;
-                    RulesEngine.RollAdjust adj = RulesEngine.conditionAdjust(s.conditions, RulesEngine.RollKind.SAVE, "con");
+                    RulesEngine.RollAdjust adj = s.rollAdjust(RulesEngine.RollKind.SAVE, "con");
                     DiceTrayDialog.RollResult res = tray.rollD20("JS Concentration (DD " + dc + ")", mod, adj);
                     boolean success = s.resolveConcentrationSave(res.total, res.autoFail, dc);
                     if (alive(a)) {
@@ -296,6 +296,7 @@ public final class SessionDialogs {
                     }
                     s.conditions.clear();
                     for (int i = 0; i < all.length; i++) if (checked[i]) s.conditions.add(all[i].name());
+                    s.normalizeExhaustion();
                     if (!added.isEmpty()) s.addLog("Conditions + " + String.join(", ", added));
                     if (!removed.isEmpty()) s.addLog("Conditions − " + String.join(", ", removed));
                     changed(onChanged);
@@ -328,7 +329,7 @@ public final class SessionDialogs {
         SpellCasting.Components comp = SpellCasting.componentsOf(sp);
         if (!comp.isEmpty()) {
             TextView ct = text(a, "Composantes : " + comp.badge() + (comp.costGp > 0 ? " — focaliseur insuffisant" : ""), 11.5f, comp.costGp > 0);
-            if (comp.costGp > 0) ct.setTextColor(0xFF9A3412);
+            if (comp.costGp > 0) ct.setTextColor(Parchment.GOLD_INK);
             ct.setOnClickListener(v -> ExtensionDialogs.showComponentsInfo(a, sp));
             root.addView(ct);
         }
@@ -340,7 +341,7 @@ public final class SessionDialogs {
         TextView upcast = null;
         if (!s.isSpellUsable(sp)) {
             TextView np = text(a, "⚠️ Sort non préparé aujourd'hui : préparez-le (repos long) avant de le lancer.", 11.5f, true);
-            np.setTextColor(0xFFB45309);
+            np.setTextColor(Parchment.GOLD_INK);
             root.addView(np);
         } else if (sp.alwaysPrepared) {
             root.addView(text(a, "Toujours préparé (" + sp.getSourceSubclass() + ") — un emplacement reste nécessaire.", 11f, false));
@@ -349,7 +350,7 @@ public final class SessionDialogs {
             if (options.isEmpty()) {
                 TextView none = text(a, "⛔ Aucun emplacement de niveau " + spellLevel + "+ (ni de pacte) : ce sort ne peut pas "
                         + "être lancé avec un emplacement. Un sort de sous-classe préparé n'accorde pas d'emplacement.", 11.5f, true);
-                none.setTextColor(0xFFB91C1C);
+                none.setTextColor(Parchment.ACCENT);
                 root.addView(none);
             }
             List<String> labels = new ArrayList<>();
@@ -360,7 +361,7 @@ public final class SessionDialogs {
             root.addView(text(a, "Niveau de lancement (surclassement)", 11.5f, true));
             root.addView(spinner);
             upcast = text(a, "", 11f, false);
-            upcast.setTextColor(0xFF1D4ED8);
+            upcast.setTextColor(Parchment.INFO_INK);
             root.addView(upcast);
             cbSpend = new CheckBox(a);
             cbSpend.setText("Dépenser l'emplacement");
@@ -434,7 +435,7 @@ public final class SessionDialogs {
                     int[] res = cast.get();
                     if (res == null) return;
                     int mod = spellAttackBonus(s);
-                    RulesEngine.RollAdjust adj = RulesEngine.conditionAdjust(s.conditions, RulesEngine.RollKind.ATTACK, null);
+                    RulesEngine.RollAdjust adj = s.rollAdjust(RulesEngine.RollKind.ATTACK, null);
                     tray.rollD20("Jet d'attaque — " + name, mod, adj);
                     applyConcentration(s, cbConc.isChecked(), name);
                     changed(onChanged);
@@ -538,7 +539,7 @@ public final class SessionDialogs {
             StringBuilder w = new StringBuilder();
             for (String s : res.warnings) w.append("• ").append(s).append('\n');
             TextView tw = text(a, w.toString().trim(), 12f, false);
-            tw.setTextColor(0xFF92400E);
+            tw.setTextColor(Parchment.GOLD_INK);
             root.addView(tw);
         }
 

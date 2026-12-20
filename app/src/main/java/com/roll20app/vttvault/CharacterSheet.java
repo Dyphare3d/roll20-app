@@ -460,6 +460,8 @@ public class CharacterSheet {
     public String concentrationSpell = "";
     /** Clés des conditions actives (voir {@link RulesEngine.Condition}). */
     public final List<String> conditions = new ArrayList<>();
+    /** Niveau d'épuisement 0-6 ; > 0 si et seulement si la condition « EXHAUSTION » est active. */
+    public int exhaustionLevel = 0;
     /** Magie de pacte (Occultiste), séparée des emplacements multiclasse ; recharge au repos court. */
     public int pactSlotsMax = 0;
     public int pactSlotsUsed = 0;
@@ -571,10 +573,46 @@ public class CharacterSheet {
         String endedConcentration = concentrationSpell != null && !concentrationSpell.isEmpty()
                 ? ", fin de concentration (" + concentrationSpell + ")" : "";
         concentrationSpell = "";
+        // 5e : un repos long réduit l'épuisement d'un niveau.
+        String exhaustion = "";
+        if (exhaustionLevel > 0) {
+            setExhaustionLevel(exhaustionLevel - 1);
+            exhaustion = exhaustionLevel > 0 ? ", épuisement niv. " + exhaustionLevel : ", épuisement dissipé";
+        }
         String summary = "Repos long : +" + hpGained + " PV, dés de vie " + before + " → " + after + "/" + getTotalHitDice()
-                + ", emplacements restaurés, " + recharged + " capacité(s) rechargée(s)" + endedConcentration;
+                + ", emplacements restaurés, " + recharged + " capacité(s) rechargée(s)" + endedConcentration + exhaustion;
         addLog(summary);
         return summary;
+    }
+
+    /** Fixe le niveau d'épuisement (borné 0-6) et synchronise la condition « Épuisement ». */
+    public void setExhaustionLevel(int level) {
+        exhaustionLevel = Math.max(0, Math.min(RulesEngine.EXHAUSTION_MAX, level));
+        String key = RulesEngine.Condition.EXHAUSTION.name();
+        boolean has = hasCondition(key);
+        if (exhaustionLevel > 0 && !has) conditions.add(key);
+        if (exhaustionLevel == 0 && has) {
+            for (int i = conditions.size() - 1; i >= 0; i--) {
+                if (RulesEngine.Condition.fromKey(conditions.get(i)) == RulesEngine.Condition.EXHAUSTION) conditions.remove(i);
+            }
+        }
+    }
+
+    /**
+     * Cohérence condition / niveau après chargement ou sélection des conditions : condition cochée
+     * sans niveau → niveau 1 ; condition retirée → niveau 0.
+     */
+    public void normalizeExhaustion() {
+        boolean has = false;
+        for (String k : conditions) if (RulesEngine.Condition.fromKey(k) == RulesEngine.Condition.EXHAUSTION) has = true;
+        if (has && exhaustionLevel <= 0) exhaustionLevel = 1;
+        else if (!has) exhaustionLevel = 0;
+        exhaustionLevel = Math.min(RulesEngine.EXHAUSTION_MAX, exhaustionLevel);
+    }
+
+    /** Avantage / désavantage des conditions actives, épuisement par niveau compris. */
+    public RulesEngine.RollAdjust rollAdjust(RulesEngine.RollKind kind, String abilityKey) {
+        return RulesEngine.conditionAdjust(conditions, kind, abilityKey, exhaustionLevel);
     }
 
     public boolean hasCondition(String key) {
@@ -1432,6 +1470,7 @@ public class CharacterSheet {
 
             obj.put("concentrationSpell", concentrationSpell != null ? concentrationSpell : "");
             obj.put("conditions", new JSONArray(conditions));
+            obj.put("exhaustionLevel", exhaustionLevel);
             obj.put("pactSlots", new JSONObject()
                     .put("max", pactSlotsMax).put("used", pactSlotsUsed).put("level", pactSlotLevel));
             obj.put("sessionLog", new JSONArray(sessionLog));
@@ -1685,6 +1724,9 @@ public class CharacterSheet {
                 if (!k.isEmpty() && !c.hasCondition(k)) c.conditions.add(k);
             }
         }
+        // Absent / null dans les anciennes sauvegardes : 0, puis 1 si la condition était cochée.
+        c.exhaustionLevel = obj.isNull("exhaustionLevel") ? 0 : obj.optInt("exhaustionLevel", 0);
+        c.normalizeExhaustion();
         JSONObject pact = obj.optJSONObject("pactSlots");
         if (pact != null) {
             c.pactSlotsMax = Math.max(0, pact.optInt("max", 0));

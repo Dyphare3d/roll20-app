@@ -101,7 +101,7 @@ final class SpellsTabController {
             LinearLayout cell = new LinearLayout(a);
             cell.setOrientation(LinearLayout.VERTICAL);
             cell.setGravity(Gravity.CENTER);
-            cell.setBackground(R20UiFactory.roundedBox(a, 0xFFFAFAFA, R20UiFactory.COLOR_BORDER_LIGHT, 1, 6));
+            cell.setBackground(R20UiFactory.roundedBox(a, Parchment.CARD, R20UiFactory.COLOR_BORDER_LIGHT, 1, 6));
             cell.setPadding(
                     R20UiFactory.dp(a, 4), R20UiFactory.dp(a, 4),
                     R20UiFactory.dp(a, 4), R20UiFactory.dp(a, 4)
@@ -177,9 +177,9 @@ final class SpellsTabController {
         tvPactSlots = new TextView(a);
         tvPactSlots.setTextSize(13f);
         tvPactSlots.setTypeface(null, Typeface.BOLD);
-        tvPactSlots.setTextColor(0xFF6D28D9);
+        tvPactSlots.setTextColor(Parchment.MAGIC_INK);
         pactRow.addView(tvPactSlots, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button pactUse = R20UiFactory.createPillButton(a, "Utiliser", R20UiFactory.COLOR_R20_RED_TINT, R20UiFactory.COLOR_R20_RED, 0xFFFCA5A5);
+        Button pactUse = R20UiFactory.createPillButton(a, "Utiliser", R20UiFactory.COLOR_R20_RED_TINT, Parchment.ACCENT_INK, Parchment.ACCENT_SOFT);
         pactUse.setOnClickListener(v -> {
             if (a.currentCharacter == null) return;
             if (a.currentCharacter.pactSlotsUsed >= a.currentCharacter.pactSlotsMax) {
@@ -190,7 +190,7 @@ final class SpellsTabController {
             a.refreshAfterSession();
         });
         pactRow.addView(pactUse);
-        Button pactRestore = R20UiFactory.createPillButton(a, "+1", 0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+        Button pactRestore = R20UiFactory.createPillButton(a, "+1", Parchment.SURFACE, R20UiFactory.COLOR_INK, Parchment.BORDER);
         pactRestore.setOnClickListener(v -> {
             if (a.currentCharacter == null || a.currentCharacter.pactSlotsUsed <= 0) return;
             a.currentCharacter.pactSlotsUsed--;
@@ -217,7 +217,7 @@ final class SpellsTabController {
         LinearLayout spellActions = new LinearLayout(a);
         spellActions.setOrientation(LinearLayout.HORIZONTAL);
         Button btnPrepare = R20UiFactory.createPillButton(a, "📖 Préparer",
-                0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+                Parchment.SURFACE, R20UiFactory.COLOR_INK, Parchment.BORDER);
         btnPrepare.setContentDescription("Repos long : changer les sorts préparés");
         btnPrepare.setOnClickListener(v -> SessionDialogs.showPreparedSpellsPicker(a, a.currentCharacter, () -> {
             renderSpellsList();
@@ -227,7 +227,7 @@ final class SpellsTabController {
         prepLp.rightMargin = R20UiFactory.dp(a, 4);
         spellActions.addView(btnPrepare, prepLp);
         Button btnRituals = R20UiFactory.createPillButton(a, "🕯 Rituels",
-                0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+                Parchment.SURFACE, R20UiFactory.COLOR_INK, Parchment.BORDER);
         btnRituals.setContentDescription("Rituels lançables sans emplacement");
         btnRituals.setOnClickListener(v -> ExtensionDialogs.showRitualCaster(a, a.currentCharacter, a::refreshAfterSession));
         spellActions.addView(btnRituals, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -295,7 +295,7 @@ final class SpellsTabController {
                     R20UiFactory.dp(a, 8), R20UiFactory.dp(a, 6),
                     R20UiFactory.dp(a, 8), R20UiFactory.dp(a, 6)
             );
-            card.setBackground(R20UiFactory.roundedBox(a, 0xFFFAFAFA, R20UiFactory.COLOR_BORDER_LIGHT, 1, 8));
+            card.setBackground(R20UiFactory.roundedBox(a, Parchment.CARD, R20UiFactory.COLOR_BORDER_LIGHT, 1, 8));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             );
@@ -321,7 +321,7 @@ final class SpellsTabController {
             nameEd.setTypeface(null, Typeface.BOLD);
             top.addView(nameEd, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-            Button castBtn = R20UiFactory.createPillButton(a, "🎲", R20UiFactory.COLOR_R20_RED_TINT, R20UiFactory.COLOR_R20_RED, 0xFFFCA5A5);
+            Button castBtn = R20UiFactory.createPillButton(a, "🎲", R20UiFactory.COLOR_R20_RED_TINT, Parchment.ACCENT_INK, Parchment.ACCENT_SOFT);
             castBtn.setContentDescription("Lancer le sort");
             castBtn.setOnClickListener(v -> SessionDialogs.showSpellRoll(
                     a, a.currentCharacter, sp, a.diceTray, a::refreshAfterSession));
@@ -385,7 +385,7 @@ final class SpellsTabController {
             int n = a.currentCharacter.countPreparedAgainstLimit();
             tvPreparedCounter.setText("Préparés : " + n + " / " + limit
                     + (always > 0 ? "  (+" + always + " toujours préparé(s))" : ""));
-            tvPreparedCounter.setTextColor(n > limit ? 0xFFB91C1C : R20UiFactory.COLOR_INK);
+            tvPreparedCounter.setTextColor(n > limit ? Parchment.ACCENT : R20UiFactory.COLOR_INK);
         }
     }
 
@@ -409,10 +409,10 @@ final class SpellsTabController {
         boolean tech = a.uiOptions.isEnabled(UiOptions.Flag.TECH_BADGES);
         if (sp.alwaysPrepared) {
             badges.add(spellBadge("Toujours préparé" + (!tech || sp.getSourceSubclass().isEmpty() ? "" : " · " + sp.getSourceSubclass()),
-                    0xFFEDE9FE, 0xFF5B21B6));
+                    Parchment.MAGIC_TINT, Parchment.MAGIC_INK));
         } else if (sp.level > 0 && limit >= 0) {
             TextView prep = spellBadge(sp.prepared ? "✓ Préparé" : "○ Non préparé",
-                    sp.prepared ? 0xFFDCFCE7 : 0xFFF4F4F5, sp.prepared ? 0xFF166534 : R20UiFactory.COLOR_MUTED);
+                    sp.prepared ? Parchment.GREEN_TINT : Parchment.SURFACE, sp.prepared ? Parchment.GREEN : R20UiFactory.COLOR_MUTED);
             prep.setOnClickListener(v -> {
                 if (!a.currentCharacter.togglePrepared(sp)) {
                     Toast.makeText(a, "Plafond atteint (" + a.currentCharacter.getPreparedSpellLimit() + ") : retirez un sort préparé",
@@ -424,11 +424,11 @@ final class SpellsTabController {
             });
             badges.add(prep);
         }
-        if (tech && sp.isRitual()) badges.add(spellBadge("Rituel", 0xFFE0F2FE, 0xFF075985));
-        if (tech && sp.isConcentration()) badges.add(spellBadge("Concentration", 0xFFFEF3C7, 0xFF92400E));
+        if (tech && sp.isRitual()) badges.add(spellBadge("Rituel", Parchment.INFO_TINT, Parchment.INFO_INK));
+        if (tech && sp.isConcentration()) badges.add(spellBadge("Concentration", Parchment.GOLD_TINT, Parchment.GOLD_INK));
         SpellCasting.Components comp = tech ? SpellCasting.componentsOf(sp) : new SpellCasting.Components();
         if (!comp.isEmpty()) {
-            TextView cb = spellBadge(comp.badge(), comp.costGp > 0 ? 0xFFFFF7ED : 0xFFF4F4F5, comp.costGp > 0 ? 0xFF9A3412 : R20UiFactory.COLOR_MUTED);
+            TextView cb = spellBadge(comp.badge(), comp.costGp > 0 ? Parchment.GOLD_TINT : Parchment.SURFACE, comp.costGp > 0 ? Parchment.GOLD_INK : R20UiFactory.COLOR_MUTED);
             cb.setContentDescription("Composantes " + comp.code() + (comp.costGp > 0 ? ", coût " + comp.costGp + " pièces d'or" : ""));
             cb.setOnClickListener(v -> ExtensionDialogs.showComponentsInfo(a, sp));
             badges.add(cb);

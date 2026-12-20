@@ -51,8 +51,23 @@ public class CompendiumTabView extends ScrollView {
         void onCompendiumStateChanged();
     }
 
-    private static final int MAX_RENDERED = 150;
+    static final int MAX_RENDERED = 150;
+    /** Rendu incrémental : 40 cartes par page (≈ 45 ms) au lieu de 150 d'un coup (≈ 170 ms). */
+    static final int PAGE_SIZE = 40;
+    private int renderLimit = PAGE_SIZE;
+    private List<CompendiumRepository.Entry> lastVisible = java.util.Collections.emptyList();
+    /** Cartes actuellement affichées (lu par les tests instrumentés). */
+    int renderedCards = 0;
+    private View moreFooter;
     private static final long SEARCH_DEBOUNCE_MS = 350;
+    /** Rendu local regroupé : une seule passe filtre + cartes par rafale de frappes. */
+    static final long LOCAL_RENDER_DELAY_MS = 120;
+    /** Nombre de rendus de liste (diagnostic de performance, lu par les tests instrumentés). */
+    int renderCount = 0;
+    private final Runnable localRender = () -> {
+        renderList();
+        persistState();
+    };
     private static final int MIN_REMOTE_QUERY = 3;
 
     private final OnSpellAddedListener onSpellAddedListener;
@@ -122,7 +137,7 @@ public class CompendiumTabView extends ScrollView {
         reloadHomebrew();
 
         setFillViewport(true);
-        setBackgroundColor(0xFF111113);
+        setBackgroundColor(Parchment.BG);
 
         LinearLayout root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -131,14 +146,14 @@ public class CompendiumTabView extends ScrollView {
 
         TextView title = new TextView(context);
         title.setText("📖 COMPENDIUM — MODE HORS JOUEUR");
-        title.setTextColor(0xFFF87171);
+        title.setTextColor(Parchment.ACCENT);
         title.setTextSize(14f);
         title.setTypeface(null, Typeface.BOLD);
         root.addView(title);
 
         TextView subtitle = new TextView(context);
         subtitle.setText("Consultation libre hors joueur. Se met à jour à l'importation et à la synchronisation.");
-        subtitle.setTextColor(0xFFA1A1AA);
+        subtitle.setTextColor(Parchment.MUTED);
         subtitle.setTextSize(11.5f);
         subtitle.setPadding(0, R20UiFactory.dp(context, 4), 0, R20UiFactory.dp(context, 4));
         root.addView(subtitle);
@@ -147,10 +162,10 @@ public class CompendiumTabView extends ScrollView {
         freshRow.setOrientation(LinearLayout.HORIZONTAL);
         freshRow.setGravity(Gravity.CENTER_VERTICAL);
         tvFreshness = new TextView(context);
-        tvFreshness.setTextColor(0xFF71717A);
+        tvFreshness.setTextColor(Parchment.HINT);
         tvFreshness.setTextSize(11f);
         freshRow.addView(tvFreshness, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button btnResync = R20UiFactory.createPillButton(context, "⟳ Forcer la resynchro", 0xFF27272A, Color.WHITE, 0xFF52525B);
+        Button btnResync = R20UiFactory.createPillButton(context, "⟳ Forcer la resynchro", Parchment.SURFACE, Parchment.INK, Parchment.BORDER);
         btnResync.setTextSize(10.5f);
         btnResync.setOnClickListener(v -> {
             if (!CompendiumStore.isOnline(getContext())) {
@@ -172,31 +187,31 @@ public class CompendiumTabView extends ScrollView {
 
         inputSearch = new EditText(context);
         inputSearch.setHint("Rechercher (sort, classe, race, objet...)");
-        inputSearch.setTextColor(Color.WHITE);
-        inputSearch.setHintTextColor(0xFF71717A);
+        inputSearch.setTextColor(Parchment.INK);
+        inputSearch.setHintTextColor(Parchment.HINT);
         inputSearch.setTextSize(12.5f);
         inputSearch.setSingleLine(true);
-        inputSearch.setBackground(R20UiFactory.roundedBox(context, 0xFF18181B, 0xFF3F3F46, 1, 8));
+        inputSearch.setBackground(R20UiFactory.roundedBox(context, Parchment.CARD, Parchment.BORDER, 1, 8));
         int inPad = R20UiFactory.dp(context, 8);
         inputSearch.setPadding(inPad, inPad, inPad, inPad);
         LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         sLp.rightMargin = R20UiFactory.dp(context, 6);
         searchBar.addView(inputSearch, sLp);
 
-        Button btnOpen5e = R20UiFactory.createPillButton(context, "Open5e", R20UiFactory.COLOR_R20_RED, Color.WHITE, 0xFF52525B);
+        Button btnOpen5e = R20UiFactory.createPillButton(context, "Open5e", R20UiFactory.COLOR_R20_RED, Color.WHITE, Parchment.ACCENT_DARK);
         btnOpen5e.setOnClickListener(v -> searchOpen5eSpells(inputSearch.getText().toString()));
         LinearLayout.LayoutParams oLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         oLp.rightMargin = R20UiFactory.dp(context, 6);
         searchBar.addView(btnOpen5e, oLp);
 
-        Button btnReset = R20UiFactory.createPillButton(context, "Tout", 0xFF27272A, Color.WHITE, 0xFF52525B);
+        Button btnReset = R20UiFactory.createPillButton(context, "Tout", Parchment.SURFACE, Parchment.INK, Parchment.BORDER);
         btnReset.setOnClickListener(v -> resetFilters());
         searchBar.addView(btnReset);
         root.addView(searchBar);
 
         tvStatus = new TextView(context);
-        tvStatus.setTextColor(0xFFFBBF24);
+        tvStatus.setTextColor(Parchment.GOLD_INK);
         tvStatus.setTextSize(11f);
         tvStatus.setVisibility(View.GONE);
         tvStatus.setPadding(0, R20UiFactory.dp(context, 4), 0, 0);
@@ -207,8 +222,9 @@ public class CompendiumTabView extends ScrollView {
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
                 if (suppressWatcher) return;
                 searchQuery = s != null ? s.toString() : "";
-                renderList();
-                persistState();
+                // Une frappe = un report du rendu : « boule de feu » (12 frappes) = 1 rendu au lieu de 12.
+                uiHandler.removeCallbacks(localRender);
+                uiHandler.postDelayed(localRender, LOCAL_RENDER_DELAY_MS);
                 scheduleRemoteSearch();
             }
             @Override public void afterTextChanged(Editable s) {}
@@ -220,8 +236,8 @@ public class CompendiumTabView extends ScrollView {
         LinearLayout catRow = new LinearLayout(context);
         catRow.setOrientation(LinearLayout.HORIZONTAL);
         for (CompendiumRepository.Category cat : CompendiumRepository.Category.values()) {
-            Button b = R20UiFactory.createPillButton(context, cat.label,
-                    selectedCategory == cat ? R20UiFactory.COLOR_R20_RED : 0xFF27272A, Color.WHITE, 0xFF3F3F46);
+            Button b = R20UiFactory.createPillButton(context, cat.label, Parchment.SURFACE, Parchment.INK, Parchment.BORDER);
+            Parchment.styleChip(context, b, selectedCategory == cat);
             b.setOnClickListener(v -> {
                 selectedCategory = cat;
                 onFiltersChanged();
@@ -269,12 +285,12 @@ public class CompendiumTabView extends ScrollView {
         fLp.topMargin = R20UiFactory.dp(context, 6);
         root.addView(filterScroll, fLp);
 
-        Button btnCreate = R20UiFactory.createDashedAddButton(context, "+ Créer une entrée (Homebrew)", 0xFFF87171);
+        Button btnCreate = R20UiFactory.createDashedAddButton(context, "+ Créer une entrée (Homebrew)", Parchment.ACCENT);
         btnCreate.setOnClickListener(v -> showHomebrewEditor(null));
         root.addView(btnCreate);
 
         tvCount = new TextView(context);
-        tvCount.setTextColor(0xFF71717A);
+        tvCount.setTextColor(Parchment.HINT);
         tvCount.setTextSize(11f);
         tvCount.setPadding(0, R20UiFactory.dp(context, 6), 0, R20UiFactory.dp(context, 6));
         root.addView(tvCount);
@@ -657,7 +673,7 @@ public class CompendiumTabView extends ScrollView {
     }
 
     private Button addChip(LinearLayout row, String label, View.OnClickListener l) {
-        Button b = R20UiFactory.createPillButton(getContext(), label, 0xFF27272A, Color.WHITE, 0xFF3F3F46);
+        Button b = R20UiFactory.createPillButton(getContext(), label, Parchment.SURFACE, Parchment.INK, Parchment.BORDER);
         b.setTextSize(10.5f);
         b.setOnClickListener(l);
         row.addView(b, chipLp(getContext()));
@@ -667,8 +683,7 @@ public class CompendiumTabView extends ScrollView {
     private void styleChip(Button b, boolean active, String text) {
         if (b == null) return;
         b.setText(text);
-        b.setBackground(R20UiFactory.roundedBox(getContext(),
-                active ? 0xFF7F1D1D : 0xFF27272A, active ? 0xFFF87171 : 0xFF3F3F46, 1, 8));
+        Parchment.styleChip(getContext(), b, active);
     }
 
     private void refreshFilterChips() {
@@ -697,8 +712,7 @@ public class CompendiumTabView extends ScrollView {
         CompendiumRepository.Category[] cats = CompendiumRepository.Category.values();
         for (int i = 0; i < categoryButtons.size() && i < cats.length; i++) {
             boolean active = selectedCategory == cats[i];
-            categoryButtons.get(i).setBackground(R20UiFactory.roundedBox(
-                    getContext(), active ? R20UiFactory.COLOR_R20_RED : 0xFF27272A, 0xFF3F3F46, 1, 8));
+            Parchment.styleChip(getContext(), categoryButtons.get(i), active);
         }
     }
 
@@ -894,6 +908,7 @@ public class CompendiumTabView extends ScrollView {
     @Override
     protected void onDetachedFromWindow() {
         if (pendingDebounce != null) uiHandler.removeCallbacks(pendingDebounce);
+        uiHandler.removeCallbacks(localRender);
         cancelRemoteSearch();
         super.onDetachedFromWindow();
     }
@@ -947,7 +962,7 @@ public class CompendiumTabView extends ScrollView {
                 existingIsSub ? CompendiumRepository.parentClassOf(existing) : "", InputType.TYPE_CLASS_TEXT);
         TextView parentHint = new TextView(ctx);
         parentHint.setTextSize(11f);
-        parentHint.setTextColor(0xFF71717A);
+        parentHint.setTextColor(Parchment.HINT);
         parentHint.setText("Catégorie Classes + classe parente = sous-classe homebrew. Le niveau ci-dessous est alors "
                 + "le niveau de déblocage (vide = palier officiel de la classe, 3 pour une classe homebrew).");
         form.addView(parentHint);
@@ -1130,34 +1145,78 @@ public class CompendiumTabView extends ScrollView {
     /** Option d'affichage « Badges techniques » (lue à chaque rendu de liste). */
     private boolean showTechBadges = true;
 
+    /** Fin (exclue) de la page suivante : bornée par le total et par {@link #MAX_RENDERED}. Pur, testable. */
+    static int nextPageEnd(int rendered, int total) {
+        return Math.max(0, Math.min(total, Math.min(MAX_RENDERED, rendered + PAGE_SIZE)));
+    }
+
+    /** Nouveau filtre / recherche : retour à la première page. */
     private void renderList() {
+        renderList(false);
+    }
+
+    /** @param keepLimit conserve le nombre de cartes déjà dépliées (ex. : favori basculé en bas de liste) */
+    private void renderList(boolean keepLimit) {
+        if (!keepLimit) renderLimit = PAGE_SIZE;
         if (listContainer == null) return;
         if (getVisibility() != VISIBLE || !isAttachedToWindow()) {
             listDirty = true;
             return;
         }
         listDirty = false;
-        showTechBadges = UiOptions.load(getContext()).isEnabled(UiOptions.Flag.TECH_BADGES);
+        long t0 = System.nanoTime();
+        renderCount++;
+        // Une seule préférence lue (et non toutes les options) à chaque rendu.
+        showTechBadges = getContext().getSharedPreferences(UiOptions.PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(UiOptions.Flag.TECH_BADGES.prefKey(), UiOptions.Flag.TECH_BADGES.defaultValue);
         listContainer.removeAllViews();
         List<CompendiumRepository.Entry> all = allEntries();
         List<CompendiumRepository.Entry> visible = CompendiumRepository.filterAdvanced(
                 all, selectedCategory, searchQuery, currentFilterState(), favorites.keySet(), sheetClassAliases());
         tvCount.setText(visible.size() + " entrée(s) affichée(s) / " + all.size() + " au total");
-        int pad = R20UiFactory.dp(getContext(), 10);
+        lastVisible = visible;
+        renderedCards = 0;
+        moreFooter = null;
+        appendCards(Math.max(PAGE_SIZE, Math.min(renderLimit, MAX_RENDERED)));
+        android.util.Log.i("VTTPerf", "compendium : " + renderedCards + " carte(s) / " + visible.size()
+                + " en " + ((System.nanoTime() - t0) / 1_000_000) + " ms");
+    }
 
-        int rendered = 0;
-        for (CompendiumRepository.Entry item : visible) {
-            if (rendered >= MAX_RENDERED) break;
-            rendered++;
-            listContainer.addView(buildCard(item, pad), cardLp());
+    /** Ajoute des cartes jusqu'à {@code limit} sans reconstruire celles déjà affichées. */
+    private void appendCards(int limit) {
+        if (listContainer == null) return;
+        if (moreFooter != null) {
+            listContainer.removeView(moreFooter);
+            moreFooter = null;
         }
-        if (visible.size() > rendered) {
+        int pad = R20UiFactory.dp(getContext(), 10);
+        int end = Math.min(lastVisible.size(), Math.min(MAX_RENDERED, limit));
+        for (int i = renderedCards; i < end; i++) listContainer.addView(buildCard(lastVisible.get(i), pad), cardLp());
+        renderedCards = Math.max(renderedCards, end);
+        renderLimit = Math.max(PAGE_SIZE, renderedCards);
+        int remaining = lastVisible.size() - renderedCards;
+        if (remaining <= 0) return;
+        if (renderedCards < MAX_RENDERED) {
+            int next = nextPageEnd(renderedCards, lastVisible.size()) - renderedCards;
+            Button more = R20UiFactory.createPillButton(getContext(), "Afficher " + next + " de plus (" + remaining + " restante(s))",
+                    Parchment.SURFACE, Parchment.INK, Parchment.BORDER);
+            more.setContentDescription("Afficher plus d'entrées du compendium");
+            more.setOnClickListener(v -> {
+                long t0 = System.nanoTime();
+                appendCards(nextPageEnd(renderedCards, lastVisible.size()));
+                android.util.Log.i("VTTPerf", "compendium (page suivante) : " + renderedCards + " carte(s) en "
+                        + ((System.nanoTime() - t0) / 1_000_000) + " ms");
+            });
+            moreFooter = more;
+            listContainer.addView(more, cardLp());
+        } else {
             TextView more = new TextView(getContext());
-            more.setText("… " + (visible.size() - rendered) + " entrée(s) de plus : affinez la recherche ou les filtres.");
-            more.setTextColor(0xFF71717A);
+            more.setText("… " + remaining + " entrée(s) de plus : affinez la recherche ou les filtres.");
+            more.setTextColor(Parchment.HINT);
             more.setTextSize(11.5f);
             more.setGravity(Gravity.CENTER);
             more.setPadding(0, pad, 0, pad);
+            moreFooter = more;
             listContainer.addView(more);
         }
     }
@@ -1178,20 +1237,20 @@ public class CompendiumTabView extends ScrollView {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(pad, pad, pad, pad);
-        card.setBackground(R20UiFactory.roundedBox(ctx, 0xFF18181B, fav ? 0xFFFBBF24 : 0xFF3F3F46, 1, 10));
+        card.setBackground(R20UiFactory.roundedBox(ctx, Parchment.CARD, fav ? Parchment.STAR : Parchment.BORDER, 1, 10));
 
         LinearLayout titleRow = new LinearLayout(ctx);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView tvTitle = new TextView(ctx);
         tvTitle.setText(item.name + "  [" + item.category.label + "]");
-        tvTitle.setTextColor(Color.WHITE);
+        tvTitle.setTextColor(Parchment.INK);
         tvTitle.setTextSize(13.5f);
         tvTitle.setTypeface(null, Typeface.BOLD);
         titleRow.addView(tvTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         Button star = R20UiFactory.createPillButton(ctx, fav ? "★" : "☆", Color.TRANSPARENT,
-                fav ? 0xFFFBBF24 : 0xFFA1A1AA, Color.TRANSPARENT);
+                fav ? Parchment.STAR : Parchment.HINT, Color.TRANSPARENT);
         star.setTextSize(16f);
         star.setContentDescription(fav ? "Retirer des favoris" : "Épingler en favori");
         star.setOnClickListener(v -> {
@@ -1199,7 +1258,7 @@ public class CompendiumTabView extends ScrollView {
             if (now) favorites.put(key, item);
             else favorites.remove(key);
             refreshFilterChips();
-            renderList();
+            renderList(true);
             Toast.makeText(getContext(), now ? "Épinglé (disponible hors ligne)" : "Retiré des favoris", Toast.LENGTH_SHORT).show();
         });
         titleRow.addView(star);
@@ -1209,9 +1268,9 @@ public class CompendiumTabView extends ScrollView {
         tvOrigin.setText(origin.label);
         tvOrigin.setTextSize(10f);
         tvOrigin.setTypeface(null, Typeface.BOLD);
-        tvOrigin.setTextColor(origin == CompendiumRepository.Origin.HOMEBREW ? 0xFFC4B5FD
-                : origin == CompendiumRepository.Origin.OPEN5E ? 0xFF7DD3FC
-                : origin == CompendiumRepository.Origin.IMPORTED ? 0xFF86EFAC : 0xFFA1A1AA);
+        tvOrigin.setTextColor(origin == CompendiumRepository.Origin.HOMEBREW ? Parchment.MAGIC_INK
+                : origin == CompendiumRepository.Origin.OPEN5E ? Parchment.INFO_INK
+                : origin == CompendiumRepository.Origin.IMPORTED ? Parchment.GREEN : Parchment.MUTED);
         if (showTechBadges && item.category == CompendiumRepository.Category.SPELLS) {
             String badges = (CompendiumRepository.isRitual(item) ? "  • RITUEL" : "")
                     + (CompendiumRepository.isConcentration(item) ? "  • CONCENTRATION" : "");
@@ -1222,7 +1281,7 @@ public class CompendiumTabView extends ScrollView {
         if (!item.subtitle.isEmpty()) {
             TextView tvSub = new TextView(ctx);
             tvSub.setText(item.subtitle);
-            tvSub.setTextColor(0xFFF87171);
+            tvSub.setTextColor(Parchment.ACCENT);
             tvSub.setTextSize(11.5f);
             card.addView(tvSub);
         }
@@ -1234,7 +1293,7 @@ public class CompendiumTabView extends ScrollView {
                 : item.subtitle);
         TextView tvSum = new TextView(ctx);
         tvSum.setText(summaryText);
-        tvSum.setTextColor(0xFFE4E4E7);
+        tvSum.setTextColor(Parchment.INK);
         tvSum.setTextSize(12f);
         tvSum.setPadding(0, R20UiFactory.dp(ctx, 4), 0, 0);
         card.addView(tvSum);
@@ -1242,7 +1301,7 @@ public class CompendiumTabView extends ScrollView {
         if (!item.details.isEmpty() && !item.details.equals(item.summary)) {
             TextView tvDet = new TextView(ctx);
             tvDet.setText(item.details);
-            tvDet.setTextColor(0xFFA1A1AA);
+            tvDet.setTextColor(Parchment.MUTED);
             tvDet.setTextSize(11.5f);
             tvDet.setPadding(0, R20UiFactory.dp(ctx, 4), 0, R20UiFactory.dp(ctx, 6));
             card.addView(tvDet);
@@ -1256,7 +1315,7 @@ public class CompendiumTabView extends ScrollView {
         LinearLayout actions = new LinearLayout(ctx);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         if (item.isAddableSpell() && onSpellAddedListener != null) {
-            Button btnAddSpell = R20UiFactory.createPillButton(ctx, "+ Ajouter à ma fiche", 0xFF27272A, Color.WHITE, 0xFF52525B);
+            Button btnAddSpell = R20UiFactory.createPillButton(ctx, "+ Ajouter à ma fiche", Parchment.SURFACE, Parchment.INK, Parchment.BORDER);
             btnAddSpell.setOnClickListener(v -> {
                 CharacterSheet.SpellItem spell = new CharacterSheet.SpellItem(
                         item.level, item.name, item.subtitle, !item.details.isEmpty() ? item.details : item.summary);
@@ -1268,12 +1327,12 @@ public class CompendiumTabView extends ScrollView {
             actions.addView(btnAddSpell, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
         if (origin == CompendiumRepository.Origin.HOMEBREW && homebrewMap.containsKey(key)) {
-            Button edit = R20UiFactory.createPillButton(ctx, "✎ Modifier", 0xFF27272A, Color.WHITE, 0xFF52525B);
+            Button edit = R20UiFactory.createPillButton(ctx, "✎ Modifier", Parchment.SURFACE, Parchment.INK, Parchment.BORDER);
             edit.setOnClickListener(v -> showHomebrewEditor(item));
             LinearLayout.LayoutParams eLp = chipLp(ctx);
             eLp.leftMargin = R20UiFactory.dp(ctx, 6);
             actions.addView(edit, eLp);
-            Button del = R20UiFactory.createPillButton(ctx, "🗑", 0xFF27272A, 0xFFF87171, 0xFF52525B);
+            Button del = R20UiFactory.createPillButton(ctx, "🗑", Parchment.SURFACE, Parchment.ACCENT, Parchment.BORDER);
             del.setContentDescription("Supprimer l'entrée homebrew");
             del.setOnClickListener(v -> confirmDeleteHomebrew(item));
             actions.addView(del);

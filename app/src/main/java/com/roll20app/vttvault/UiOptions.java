@@ -15,14 +15,16 @@ import java.util.Map;
 public final class UiOptions {
 
     public enum Flag {
-        EFFECTS_PANEL("Badge et panneau « Effets & Malus »", true),
+        EFFECTS_PANEL("Badge « Effets & Malus » dans l'onglet Combat", true),
+        CONDITIONS_TAB("Onglet « Conditions » dédié (barre du bas)", true),
+        HEADER_EFFECTS_BADGE("Badge malus dans l'en-tête (masqué sans malus actif)", true),
         CONDITIONS_ON_SHEET("Afficher la liste des malus sur la fiche", false),
         ADVANCED_DAMAGE("Calculateur dégâts / résistances avancé", true),
         INITIATIVE("Tracker d'initiative", true),
         DETAILED_PURSE("Bourse multi-devises détaillée (PC / PA / PE / PO / PP)", true),
         TECH_BADGES("Badges techniques (Rituel / Concentration / Source / Composantes)", true),
         QUICK_VIEW("Mode Table / Lecture rapide", true),
-        HEADER_ACTIONS("Barre de raccourcis en haut (repos, initiative, carnet…)", true),
+        HEADER_ACTIONS("Barre de raccourcis en haut (repos, initiative, carnet…)", false),
         COLLAPSE_LONG_LISTS("Replier les longues listes (inventaire, sorts)", true),
         IDENTITY_ON_ALL_TABS("Bloc d'identité (nom, classe, XP) sur tous les onglets", false);
 

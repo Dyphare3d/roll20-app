@@ -263,6 +263,20 @@ public final class InventoryRules {
         return w;
     }
 
+    /** Capacité de charge 5e : FOR × 15 lb (taille moyenne). */
+    public static int carryCapacity(int strength) {
+        return Math.max(0, strength) * 15;
+    }
+
+    /** Suffixe d'encombrement : « / 150 lb » ou « / 150 lb ⚠️ surchargé » (pousser/tirer : FOR × 30). Pur, testable. */
+    public static String encumbranceSuffix(double carriedLb, int strength) {
+        int cap = carryCapacity(strength);
+        if (cap <= 0) return "";
+        String s = " / " + cap + " lb";
+        if (carriedLb > cap) s += carriedLb > cap * 2 ? " ⛔ immobilisé" : " ⚠️ surchargé (vitesse 5 ft)";
+        return s;
+    }
+
     public static String formatWeight(double lb) {
         return String.format(Locale.FRANCE, "%.1f lb (%.1f kg)", lb, lb * CoinPurse.KG_PER_POUND);
     }

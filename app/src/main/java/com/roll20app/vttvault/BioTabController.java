@@ -89,7 +89,7 @@ final class BioTabController {
                     R20UiFactory.dp(a, 8), R20UiFactory.dp(a, 6),
                     R20UiFactory.dp(a, 8), R20UiFactory.dp(a, 6)
             );
-            card.setBackground(R20UiFactory.roundedBox(a, 0xFFFAFAFA, R20UiFactory.COLOR_BORDER_LIGHT, 1, 8));
+            card.setBackground(R20UiFactory.roundedBox(a, Parchment.CARD, R20UiFactory.COLOR_BORDER_LIGHT, 1, 8));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             );
@@ -146,8 +146,8 @@ final class BioTabController {
                             : CharacterSheet.FeatureItem.RECHARGE_LONG.equals(f.recharge) ? " • repos long" : "";
                     Button useBtn = R20UiFactory.createPillButton(a,
                             "Utiliser (" + f.usesCurrent + "/" + f.usesMax + rechargeLbl + ")",
-                            f.usesCurrent > 0 ? R20UiFactory.COLOR_R20_RED_TINT : 0xFFF4F4F5,
-                            f.usesCurrent > 0 ? R20UiFactory.COLOR_R20_RED : R20UiFactory.COLOR_MUTED, 0xFFFCA5A5);
+                            f.usesCurrent > 0 ? R20UiFactory.COLOR_R20_RED_TINT : Parchment.SURFACE,
+                            f.usesCurrent > 0 ? R20UiFactory.COLOR_R20_RED : R20UiFactory.COLOR_MUTED, Parchment.ACCENT_SOFT);
                     useBtn.setOnClickListener(v -> {
                         if (f.usesCurrent <= 0) {
                             Toast.makeText(a, "Plus de charge : attendez un repos", Toast.LENGTH_SHORT).show();
@@ -160,7 +160,7 @@ final class BioTabController {
                     });
                     usesRow.addView(useBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 }
-                Button gear = R20UiFactory.createPillButton(a, "⚙ Charges", Color.TRANSPARENT, R20UiFactory.COLOR_MUTED, 0xFFD4D4D8);
+                Button gear = R20UiFactory.createPillButton(a, "⚙ Charges", Color.TRANSPARENT, R20UiFactory.COLOR_MUTED, Parchment.BORDER);
                 gear.setOnClickListener(v -> SessionDialogs.showFeatureChargesEditor(a, f, () -> {
                     renderFeaturesList();
                     a.persistCurrentCharacter();

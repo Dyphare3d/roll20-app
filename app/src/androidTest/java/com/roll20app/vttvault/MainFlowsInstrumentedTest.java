@@ -48,6 +48,10 @@ public class MainFlowsInstrumentedTest {
 
     @Before
     public void launch() {
+        // Parcours écrits pour le mode Standard (le mode Combat / HUD est testé à part).
+        androidx.test.core.app.ApplicationProvider.getApplicationContext()
+                .getSharedPreferences(UiOptions.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                .edit().putString(PlayMode.KEY, PlayMode.STANDARD.name()).commit();
         scenario = ActivityScenario.launch(MainActivity.class);
     }
 
@@ -72,7 +76,7 @@ public class MainFlowsInstrumentedTest {
 
     @Test
     public void compendium_searchFiltersEntries() {
-        onView(withText("📖\nCompendium")).perform(click());
+        onView(withContentDescription("Onglet Compendium")).perform(click());
         onView(withHint("Rechercher (sort, classe, race, objet...)"))
                 .check(matches(isDisplayed()))
                 .perform(replaceText("boule de feu"), closeSoftKeyboard());
@@ -90,7 +94,8 @@ public class MainFlowsInstrumentedTest {
 
     @Test
     public void diceTray_opensAndCloses() {
-        onView(withText("🎲\nDés")).perform(click());
+        // Thème Parchemin : le lanceur de dés est le bouton flottant d20.
+        onView(withContentDescription("Lancer les dés")).perform(click());
         onView(withText("🎲 LANCEUR DE DÉS")).inRoot(isDialog()).check(matches(isDisplayed()));
         pressBack();
         onView(withText("🎲 LANCEUR DE DÉS")).check(doesNotExist());
@@ -174,10 +179,16 @@ public class MainFlowsInstrumentedTest {
 
     @Test
     public void compendium_addSpellToSheet() throws Exception {
-        onView(withText("📖\nCompendium")).perform(click());
+        onView(withContentDescription("Onglet Compendium")).perform(click());
         onView(withHint("Rechercher (sort, classe, race, objet...)"))
                 .perform(replaceText("boule de feu"), closeSoftKeyboard());
-        SystemClock.sleep(1500);
+        // Le cache du compendium se charge hors du thread UI après une installation fraîche : on attend la carte.
+        AtomicReference<Boolean> ready = new AtomicReference<>(false);
+        for (int i = 0; i < 20 && !ready.get(); i++) {
+            SystemClock.sleep(500);
+            scenario.onActivity(a -> ready.set(
+                    findVisibleButton(a.getWindow().getDecorView(), "+ Ajouter à ma fiche") != null));
+        }
 
         AtomicReference<String> spellsBefore = new AtomicReference<>();
         AtomicInteger countBefore = new AtomicInteger();
@@ -309,7 +320,10 @@ public class MainFlowsInstrumentedTest {
                 throw new AssertionError(e);
             }
         });
-        onView(withContentDescription("Initiative")).perform(click());
+        // Raccourcis d'en-tête masqués par défaut : l'initiative passe par le menu ⋮ → Partie.
+        onView(withText("⋮")).perform(click());
+        onView(withText(startsWith("🎲 Partie"))).inRoot(isDialog()).perform(click());
+        onView(withText("⚔️ Initiative (tracker de combat)")).inRoot(isDialog()).perform(click());
         onView(withHint("PNJ / allié")).inRoot(isDialog()).perform(replaceText("Gobelin"), closeSoftKeyboard());
         onView(withHint("Init.")).inRoot(isDialog()).perform(replaceText("12"), closeSoftKeyboard());
         onView(withContentDescription("Ajouter le combattant")).inRoot(isDialog()).perform(click());
@@ -407,11 +421,23 @@ public class MainFlowsInstrumentedTest {
         AtomicInteger onStats = new AtomicInteger(-1);
         AtomicInteger hasDuplicates = new AtomicInteger(-1);
         AtomicInteger emptyLevel9 = new AtomicInteger(-1);
+        AtomicInteger cardOnStatsRead = new AtomicInteger(-1);
+        AtomicInteger blockOnStatsRead = new AtomicInteger(-1);
         scenario.onActivity(a -> {
+            boolean wasEdit = a.isEditMode;
+            // Mode lecture (défaut) : carte d'identité « parchemin », champs de saisie masqués.
+            a.isEditMode = false;
+            a.switchMobileTab("stats");
+            cardOnStatsRead.set(a.summary.identityCard.getVisibility());
+            blockOnStatsRead.set(a.identityBlock.getVisibility());
+            // Mode édition : champs d'identité sur l'onglet Résumé seulement.
+            a.isEditMode = true;
             a.switchMobileTab("combat");
             onCombat.set(a.identityBlock.getVisibility());
             a.switchMobileTab("stats");
             onStats.set(a.identityBlock.getVisibility());
+            a.isEditMode = wasEdit;
+            a.switchMobileTab("stats");
             hasDuplicates.set(a.headerActionButtons.containsKey("dice") || a.headerActionButtons.containsKey("comp") ? 1 : 0);
             a.currentCharacter.spellSlotsMax[8] = 0;
             a.currentCharacter.spellSlotsUsed[8] = 0;
@@ -419,9 +445,185 @@ public class MainFlowsInstrumentedTest {
             a.spellsTab.refreshSlotCells();
             emptyLevel9.set(a.spellsTab.slotCells[8].getVisibility());
         });
+        assertEquals(View.VISIBLE, cardOnStatsRead.get());
+        assertEquals(View.GONE, blockOnStatsRead.get());
         assertEquals(View.GONE, onCombat.get());
         assertEquals(View.VISIBLE, onStats.get());
         assertEquals(0, hasDuplicates.get());
         assertEquals(View.GONE, emptyLevel9.get());
+    }
+
+    /** Mode Combat / HUD minimal : essentiel seul à l'écran, sortie en un toucher, choix mémorisé. */
+    @Test
+    public void combatHud_showsEssentialsThenReturnsToFullSheet() {
+        AtomicInteger hudVisible = new AtomicInteger(-1);
+        AtomicInteger statsVisible = new AtomicInteger(-1);
+        AtomicInteger tabsVisible = new AtomicInteger(-1);
+        AtomicReference<String> hp = new AtomicReference<>();
+        scenario.onActivity(a -> {
+            a.setPlayMode(PlayMode.COMBAT_HUD);
+            hudVisible.set(a.hud.hudSection.getVisibility());
+            statsVisible.set(a.sectionStats.getVisibility());
+            tabsVisible.set(a.nav.ficheTabsBar.getVisibility());
+            hp.set(a.hud.tvHp.getText().toString());
+        });
+        assertEquals(View.VISIBLE, hudVisible.get());
+        assertEquals(View.GONE, statsVisible.get());
+        assertEquals("pas de sous-onglets en mode HUD", View.GONE, tabsVisible.get());
+        assertTrue(hp.get(), hp.get().matches("-?\\d+ / \\d+"));
+        onView(withContentDescription("Quitter le mode combat")).perform(scrollTo(), click());
+        AtomicReference<PlayMode> mode = new AtomicReference<>();
+        scenario.onActivity(a -> {
+            mode.set(a.playMode);
+            statsVisible.set(a.sectionStats.getVisibility());
+            hudVisible.set(a.hud.hudSection.getVisibility());
+        });
+        assertEquals(PlayMode.STANDARD, mode.get());
+        assertEquals(View.VISIBLE, statsVisible.get());
+        assertEquals(View.GONE, hudVisible.get());
+    }
+
+    /** Thème : la palette de l'UI en code suit la configuration jour / nuit résolue. */
+    @Test
+    public void theme_paletteMatchesResolvedNightMode() {
+        AtomicInteger ok = new AtomicInteger(-1);
+        scenario.onActivity(a -> ok.set(
+                Parchment.dark == ThemeMode.isNight(a.getResources().getConfiguration()) ? 1 : 0));
+        assertEquals(1, ok.get());
+    }
+
+    /** Anti-surcharge : badge malus de l'en-tête masqué sans malus, visible avec. */
+    @Test
+    public void headerEffectsBadge_hiddenWithoutConditions() {
+        AtomicInteger without = new AtomicInteger(-1);
+        AtomicInteger with = new AtomicInteger(-1);
+        scenario.onActivity(a -> {
+            java.util.List<String> saved = new java.util.ArrayList<>(a.currentCharacter.conditions);
+            a.currentCharacter.conditions.clear();
+            a.header.refreshEffectsBadge();
+            without.set(a.header.effectsBadge.getVisibility());
+            a.currentCharacter.conditions.add("POISONED");
+            a.header.refreshEffectsBadge();
+            with.set(a.header.effectsBadge.getVisibility());
+            a.currentCharacter.conditions.clear();
+            a.currentCharacter.conditions.addAll(saved);
+            a.header.refreshEffectsBadge();
+        });
+        assertEquals(View.GONE, without.get());
+        assertEquals(View.VISIBLE, with.get());
+    }
+
+    /** Performance : une rafale de frappes ne déclenche qu'un rendu de la liste (au lieu d'un par frappe). */
+    @Test
+    public void compendium_typingBurstRendersOnce() {
+        onView(withContentDescription("Onglet Compendium")).perform(click());
+        SystemClock.sleep(800);
+        AtomicInteger before = new AtomicInteger();
+        scenario.onActivity(a -> {
+            before.set(a.sectionCompendium.renderCount);
+            android.widget.EditText search = findByHint(a.sectionCompendium, "Rechercher (sort, classe, race, objet...)");
+            assertNotNull(search);
+            String word = "bouclier";
+            for (int i = 1; i <= word.length(); i++) search.setText(word.substring(0, i)); // 8 frappes
+        });
+        SystemClock.sleep(1200);
+        AtomicInteger after = new AtomicInteger();
+        scenario.onActivity(a -> after.set(a.sectionCompendium.renderCount));
+        int renders = after.get() - before.get();
+        assertTrue("8 frappes -> " + renders + " rendu(s)", renders >= 1 && renders <= 3);
+        onView(withHint("Rechercher (sort, classe, race, objet...)")).perform(replaceText(""), closeSoftKeyboard());
+    }
+
+    /** Annulation : une perte de PV rapide s'annule, et le bouton « ↶ » n'apparaît que s'il y a quelque chose à annuler. */
+    @Test
+    public void hpUndo_restoresPreviousHpAndHidesButton() {
+        AtomicInteger hpBefore = new AtomicInteger();
+        AtomicInteger hpAfterDamage = new AtomicInteger();
+        AtomicInteger hpAfterUndo = new AtomicInteger();
+        AtomicInteger btnBefore = new AtomicInteger(-1);
+        AtomicInteger btnAfterDamage = new AtomicInteger(-1);
+        AtomicInteger btnAfterUndo = new AtomicInteger(-1);
+        scenario.onActivity(a -> {
+            a.loadCharacterIntoUI(a.currentCharacter); // historique neuf
+            btnBefore.set(a.combatTab.btnUndoHp.getVisibility());
+            hpBefore.set(a.currentCharacter.hpCurrent);
+            a.combatTab.adjustHp(-3);
+            hpAfterDamage.set(a.currentCharacter.hpCurrent);
+            btnAfterDamage.set(a.combatTab.btnUndoHp.getVisibility());
+            a.undoLastHpChange();
+            hpAfterUndo.set(a.currentCharacter.hpCurrent);
+            btnAfterUndo.set(a.combatTab.btnUndoHp.getVisibility());
+        });
+        assertEquals(View.GONE, btnBefore.get());
+        assertTrue(hpAfterDamage.get() < hpBefore.get() || hpBefore.get() <= 0);
+        assertEquals(View.VISIBLE, btnAfterDamage.get());
+        assertEquals(hpBefore.get(), hpAfterUndo.get());
+        assertEquals(View.GONE, btnAfterUndo.get());
+    }
+
+    /** Épuisement par niveaux : le panneau Effets affiche le niveau, « + » l'augmente et les jets suivent. */
+    @Test
+    public void exhaustion_stepperInEffectsPanelDrivesRolls() {
+        AtomicInteger level = new AtomicInteger(-1);
+        AtomicInteger attackMode = new AtomicInteger(99);
+        scenario.onActivity(a -> {
+            a.currentCharacter.setExhaustionLevel(2);
+            EffectsDialogs.showEffectsPanel(a, a.currentCharacter, a::refreshAfterSession);
+        });
+        onView(withText("😩 Épuisement : niveau 2 / 6")).inRoot(isDialog()).perform(scrollTo()).check(matches(isDisplayed()));
+        onView(withContentDescription("Augmenter l'épuisement")).inRoot(isDialog()).perform(scrollTo(), click());
+        onView(withText("😩 Épuisement : niveau 3 / 6")).inRoot(isDialog()).check(matches(isDisplayed()));
+        pressBack();
+        scenario.onActivity(a -> {
+            level.set(a.currentCharacter.exhaustionLevel);
+            attackMode.set(a.currentCharacter.rollAdjust(RulesEngine.RollKind.ATTACK, null).mode());
+            a.currentCharacter.setExhaustionLevel(0);
+            a.refreshAfterSession();
+        });
+        assertEquals(3, level.get());
+        assertEquals(-1, attackMode.get());
+    }
+
+    /** Performance : le compendium affiche 40 cartes, puis 40 de plus à la demande (sans tout reconstruire). */
+    @Test
+    public void compendium_rendersFirstPageThenMore() {
+        onView(withContentDescription("Onglet Compendium")).perform(click());
+        AtomicInteger first = new AtomicInteger(-1);
+        AtomicInteger renders = new AtomicInteger();
+        long end = SystemClock.uptimeMillis() + 10_000;
+        while (first.get() <= 0 && SystemClock.uptimeMillis() < end) {
+            SystemClock.sleep(300);
+            scenario.onActivity(a -> {
+                first.set(a.sectionCompendium.renderedCards);
+                renders.set(a.sectionCompendium.renderCount);
+            });
+        }
+        assertTrue("première page : " + first.get(), first.get() > 0 && first.get() <= CompendiumTabView.PAGE_SIZE);
+        if (first.get() < CompendiumTabView.PAGE_SIZE) return; // filtre restreint : pas de page suivante
+        onView(withContentDescription("Afficher plus d'entrées du compendium")).perform(scrollTo(), click());
+        AtomicInteger second = new AtomicInteger();
+        AtomicInteger rendersAfter = new AtomicInteger();
+        scenario.onActivity(a -> {
+            second.set(a.sectionCompendium.renderedCards);
+            rendersAfter.set(a.sectionCompendium.renderCount);
+        });
+        assertTrue("après « plus » : " + second.get(), second.get() > first.get()
+                && second.get() <= CompendiumTabView.PAGE_SIZE * 2);
+        assertEquals("ajout sans nouveau rendu complet", renders.get(), rendersAfter.get());
+    }
+
+    private static android.widget.EditText findByHint(View v, String hint) {
+        if (v instanceof android.widget.EditText) {
+            CharSequence h = ((android.widget.EditText) v).getHint();
+            if (h != null && hint.contentEquals(h)) return (android.widget.EditText) v;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                android.widget.EditText r = findByHint(g.getChildAt(i), hint);
+                if (r != null) return r;
+            }
+        }
+        return null;
     }
 }
