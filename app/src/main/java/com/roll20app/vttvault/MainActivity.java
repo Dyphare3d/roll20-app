@@ -21,6 +21,7 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -42,18 +43,18 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
@@ -65,17 +66,17 @@ public class MainActivity extends AppCompatActivity {
     private static final String KEY_ACTIVE = "active_character_id_v2";
     private static final String[] SPELL_ABILITIES = {"none", "int", "wis", "cha"};
 
-    private final List<CharacterSheet> savedCharacters = new ArrayList<>();
-    private CharacterSheet currentCharacter;
-    private OnlineCompendiumSync.CompendiumBundle compendiumBundle;
+    final List<CharacterSheet> savedCharacters = new ArrayList<>();
+    CharacterSheet currentCharacter;
+    OnlineCompendiumSync.CompendiumBundle compendiumBundle;
     private boolean isEditMode = true;
     private String activeMobileTab = "stats";
     private boolean isBindingUI = false;
 
-    private final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor();
+    final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    private DiceTrayDialog diceTray;
+    DiceTrayDialog diceTray;
     private ActivityResultLauncher<Intent> importLauncher;
     private ActivityResultLauncher<Intent> exportLauncher;
 
@@ -114,6 +115,14 @@ public class MainActivity extends AppCompatActivity {
     private LinearLayout sheetContainer;
     private LinearLayout attacksListContainer;
     private LinearLayout equipmentListContainer;
+    /** Recherche / tri de l'inventaire et résumés (bourse, CA calculée). */
+    private String equipmentQuery = "";
+    private String equipmentSort = "";
+    private TextView tvCoinSummary;
+    private TextView tvArmorSummary;
+    /** JSON des fiches illisible au démarrage (conservé pour la restauration), sinon null. */
+    private String corruptedSheetsRaw = null;
+    private int skippedSheetEntries = 0;
     private LinearLayout featuresListContainer;
     private LinearLayout spellsListContainer;
 
@@ -122,8 +131,30 @@ public class MainActivity extends AppCompatActivity {
     private LinearLayout sectionCombat;
     private LinearLayout sectionTraits;
     private LinearLayout sectionSpells;
-    private CompendiumTabView sectionCompendium;
+    CompendiumTabView sectionCompendium;
+    private LinearLayout statusConditionsRow;
+    private View resourcesActionsRow;
+    /** Options d'affichage (anti-surcharge). */
+    UiOptions uiOptions = new UiOptions();
+    private Button btnEffectsBadge;
+    private View conditionsScroll;
+    private View purseRow;
+    private final Map<String, View> coinCells = new HashMap<>();
+    private final Map<String, View> headerActionButtons = new HashMap<>();
+    private static final String KEY_DELETED_PRESETS = "deleted_presets";
+    private TextView tvConcentration;
+    private Button btnEndConcentration;
+    private LinearLayout pactSlotsBox;
+    private TextView tvPactSlots;
+    private LinearLayout resourcesContainer;
+    private TextView tvPreparedCounter;
     private final Map<String, Button> bottomNavButtons = new HashMap<>();
+
+    @Override
+    protected void attachBaseContext(android.content.Context newBase) {
+        // Profil d'affichage (Compact / Confort / Contraste élevé) : échelle de texte.
+        super.attachBaseContext(DisplayProfile.load(newBase).wrap(newBase));
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -133,15 +164,32 @@ public class MainActivity extends AppCompatActivity {
                 SystemBarStyle.dark(R20UiFactory.COLOR_BG_DARK)
         );
         super.onCreate(savedInstanceState);
+        AppDiagnostics.startupBegin();
+        enableStrictModeInDebug();
 
-        compendiumBundle = OnlineCompendiumSync.loadCachedOrFallback(this);
         diceTray = new DiceTrayDialog(this);
         setupActivityLaunchers();
+        uiOptions = UiOptions.load(this);
+        DisplayProfile displayProfile = DisplayProfile.load(this);
+        R20UiFactory.minTouchTargetDp = displayProfile.minTouchDp;
         buildRootLayout();
-        if (sectionCompendium != null && compendiumBundle != null) {
-            sectionCompendium.updateFromCompendiumBundle(compendiumBundle);
+        displayProfile.applyTo(getWindow().getDecorView());
+        AppDiagnostics.startupMark("construction UI");
+        if (sectionCompendium != null) {
+            sectionCompendium.setHost(new CompendiumTabView.Host() {
+                @Override
+                public void onForceResync() {
+                    startCompendiumSync(true);
+                }
+
+                @Override
+                public void onCompendiumStateChanged() {
+                    persistCurrentCharacter();
+                }
+            });
         }
         loadCharactersFromStorage();
+        AppDiagnostics.startupMark("fiches");
 
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         String activeId = prefs.getString(KEY_ACTIVE, null);
@@ -153,22 +201,13 @@ public class MainActivity extends AppCompatActivity {
             initial = CharacterSheet.createEsyPreset();
         }
         loadCharacterIntoUI(initial);
+        applyUiOptions();
         switchMobileTab(activeMobileTab);
+        AppDiagnostics.startupMark("liaison fiche");
 
-        OnlineCompendiumSync.syncFromOpen5e(this, new OnlineCompendiumSync.SyncCallback() {
-            @Override
-            public void onSuccess(OnlineCompendiumSync.CompendiumBundle bundle) {
-                compendiumBundle = bundle;
-                if (sectionCompendium != null) {
-                    sectionCompendium.updateFromCompendiumBundle(bundle);
-                }
-            }
-
-            @Override
-            public void onError(String message) {
-                // Conserve le cache local ou la base de secours hors ligne
-            }
-        });
+        getWindow().getDecorView().post(AppDiagnostics::startupEnd);
+        loadCompendiumCacheInBackground();
+        if (corruptedSheetsRaw != null || skippedSheetEntries > 0) handleCorruptedSheets();
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
@@ -180,8 +219,14 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        if (diceTray != null) {
+            diceTray.dismiss();
+        }
+        persistHandler.removeCallbacksAndMessages(null);
+        mainHandler.removeCallbacksAndMessages(null);
         super.onDestroy();
-        backgroundExecutor.shutdownNow();
+        // shutdown (et non shutdownNow) : un instantané de sauvegarde en cours se termine proprement.
+        backgroundExecutor.shutdown();
     }
 
     private void setupActivityLaunchers() {
@@ -286,12 +331,9 @@ public class MainActivity extends AppCompatActivity {
         row1.setOrientation(LinearLayout.HORIZONTAL);
         row1.setGravity(Gravity.CENTER_VERTICAL);
 
-        TextView badgeD20 = new TextView(this);
-        badgeD20.setText("⬡");
-        badgeD20.setTextColor(Color.WHITE);
-        badgeD20.setTextSize(16f);
-        badgeD20.setGravity(Gravity.CENTER);
-        badgeD20.setBackground(R20UiFactory.roundedBox(this, R20UiFactory.COLOR_R20_RED, 0xFFDC2626, 1, 8));
+        android.widget.ImageView badgeD20 = new android.widget.ImageView(this);
+        badgeD20.setImageResource(R.drawable.ic_logo_dnd_sheet);
+        badgeD20.setContentDescription(getString(R.string.app_name));
         LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(
                 R20UiFactory.dp(this, 32), R20UiFactory.dp(this, 32)
         );
@@ -301,14 +343,14 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout brandCol = new LinearLayout(this);
         brandCol.setOrientation(LinearLayout.VERTICAL);
         TextView brandTitle = new TextView(this);
-        brandTitle.setText("VTT Vault");
+        brandTitle.setText(R.string.app_name);
         brandTitle.setTypeface(Typeface.SERIF, Typeface.BOLD);
         brandTitle.setTextColor(Color.WHITE);
         brandTitle.setTextSize(15f);
         brandCol.addView(brandTitle);
 
         TextView brandSub = new TextView(this);
-        brandSub.setText("ROLL20 D&D 5e");
+        brandSub.setText(R.string.brand_subtitle);
         brandSub.setTextColor(0xFFFCA5A5);
         brandSub.setTextSize(9.5f);
         brandSub.setTypeface(null, Typeface.BOLD);
@@ -365,7 +407,67 @@ public class MainActivity extends AppCompatActivity {
         row2.addView(btnImport, impLp);
 
         header.addView(row2, r2Lp);
+        header.addView(buildHeaderActionBar());
         return header;
+    }
+
+    /** Barre d'actions rapides de l'en-tête : dés, repos court / long, compendium, lecture rapide, initiative, carnet. */
+    private View buildHeaderActionBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        barLp.topMargin = R20UiFactory.dp(this, 6);
+        bar.setLayoutParams(barLp);
+        String[][] defs = {
+                {"🎲", getString(R.string.action_dice), "dice"}, {"☕", getString(R.string.action_short_rest), "short"},
+                {"🏕", getString(R.string.action_long_rest), "long"}, {"📖", getString(R.string.action_compendium), "comp"},
+                {"👁", getString(R.string.action_quick_view), "quick"}, {"⚔", getString(R.string.action_initiative), "init"},
+                {"📓", getString(R.string.action_notebook), "notes"}};
+        for (String[] d : defs) {
+            Button b = R20UiFactory.createPillButton(this, d[0], 0xFF27272A, Color.WHITE, 0xFF3F3F46);
+            b.setTextSize(15f);
+            b.setContentDescription(d[1]);
+            b.setMinimumHeight(R20UiFactory.dp(this, DisplayProfile.MIN_TOUCH_DP));
+            b.setMinHeight(R20UiFactory.dp(this, DisplayProfile.MIN_TOUCH_DP));
+            b.setOnClickListener(v -> onHeaderAction(d[2]));
+            headerActionButtons.put(d[2], b);
+            b.setOnLongClickListener(v -> {
+                Toast.makeText(this, d[1], Toast.LENGTH_SHORT).show();
+                return true;
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMargins(R20UiFactory.dp(this, 2), 0, R20UiFactory.dp(this, 2), 0);
+            bar.addView(b, lp);
+        }
+        return bar;
+    }
+
+    private void onHeaderAction(String key) {
+        if (currentCharacter == null && !"dice".equals(key) && !"comp".equals(key)) return;
+        switch (key) {
+            case "dice":
+                diceTray.show();
+                break;
+            case "short":
+                SessionDialogs.showShortRest(this, currentCharacter, diceTray, this::refreshAfterSession);
+                break;
+            case "long":
+                performLongRest();
+                break;
+            case "comp":
+                switchMobileTab("compendium");
+                break;
+            case "quick":
+                ExtensionDialogs.showQuickView(this, currentCharacter);
+                break;
+            case "init":
+                ExtensionDialogs.showInitiativeTracker(this, currentCharacter, diceTray, this::refreshAfterSession);
+                break;
+            default:
+                ExtensionDialogs.showCampaignNotebook(this, currentCharacter, this::persistCurrentCharacter);
+                break;
+        }
     }
 
     private View buildIdentityHeaderBlock() {
@@ -469,10 +571,17 @@ public class MainActivity extends AppCompatActivity {
 
         etSubclass = R20UiFactory.createR20Input(this, "Sous-classe / Archétype...", InputType.TYPE_CLASS_TEXT, isEditMode, s -> {
             if (!isBindingUI && currentCharacter != null) {
-                currentCharacter.subclass = s;
                 if (currentCharacter.classLevels.size() == 1) {
-                    currentCharacter.classLevels.get(0).subclassName = s;
+                    CharacterSheet.ClassLevelEntry only = currentCharacter.classLevels.get(0);
+                    // Sous-classe verrouillée : modification uniquement via l'éditeur de correction.
+                    if (only.subclassLocked && !s.trim().equalsIgnoreCase(only.subclassName != null ? only.subclassName.trim() : "")) {
+                        return;
+                    }
+                    only.subclassName = s;
+                    only.subclassId = "";
+                    currentCharacter.normalizeSubclassState(false);
                 }
+                currentCharacter.subclass = s;
                 persistCurrentCharacter();
             }
         });
@@ -571,9 +680,11 @@ public class MainActivity extends AppCompatActivity {
                     },
                     () -> {
                         if (currentCharacter != null) {
-                            diceTray.rollD20WithMod(
+                            rollCheck(
                                     "Test " + label,
-                                    CharacterSheet.getAbilityMod(currentCharacter.getAbility(key))
+                                    CharacterSheet.getAbilityMod(currentCharacter.getAbility(key)),
+                                    RulesEngine.RollKind.ABILITY_CHECK,
+                                    key
                             );
                         }
                     },
@@ -652,7 +763,7 @@ public class MainActivity extends AppCompatActivity {
                 int mod = CharacterSheet.getAbilityMod(currentCharacter.getAbility(key));
                 int prof = Boolean.TRUE.equals(currentCharacter.saveProfs.get(key))
                         ? CharacterSheet.getProficiencyBonus(currentCharacter.getTotalLevel()) : 0;
-                diceTray.rollD20WithMod("Sauvegarde " + label, mod + prof);
+                rollCheck("Sauvegarde " + label, mod + prof, RulesEngine.RollKind.SAVE, key);
             });
             saveTotals.put(key, valTv);
             item.addView(valTv);
@@ -756,6 +867,8 @@ public class MainActivity extends AppCompatActivity {
     private LinearLayout buildCombatSection() {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(buildStatusBand());
+        col.addView(buildResourcesBox());
 
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -796,9 +909,11 @@ public class MainActivity extends AppCompatActivity {
         tvInitiative.setGravity(Gravity.CENTER);
         tvInitiative.setOnClickListener(v -> {
             if (currentCharacter != null) {
-                diceTray.rollD20WithMod(
+                rollCheck(
                         "Initiative",
-                        CharacterSheet.getAbilityMod(currentCharacter.getAbility("dex"))
+                        CharacterSheet.getAbilityMod(currentCharacter.getAbility("dex")),
+                        RulesEngine.RollKind.INITIATIVE,
+                        "dex"
                 );
             }
         });
@@ -974,6 +1089,10 @@ public class MainActivity extends AppCompatActivity {
             failRow.addView(cb);
         }
         dsBox.addView(failRow);
+        Button deathRoll = R20UiFactory.createPillButton(this, "🎲 Jet d20", R20UiFactory.COLOR_R20_RED_TINT, R20UiFactory.COLOR_R20_RED, 0xFFFCA5A5);
+        deathRoll.setContentDescription("Jet contre la mort");
+        deathRoll.setOnClickListener(v -> ExtensionDialogs.showDeathSaves(this, currentCharacter, diceTray, this::refreshAfterSession));
+        dsBox.addView(deathRoll);
         R20UiFactory.addBoxFooterTitle(this, dsBox, "Sauvegardes mort");
 
         LinearLayout.LayoutParams halfLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
@@ -1023,6 +1142,7 @@ public class MainActivity extends AppCompatActivity {
             EditText ce = R20UiFactory.createR20Input(this, "0", InputType.TYPE_CLASS_NUMBER, isEditMode, s -> {
                 if (!isBindingUI && currentCharacter != null) {
                     currentCharacter.coins.put(cd[0], Math.max(0, parseIntSafe(s, 0)));
+                    refreshInventorySummaries();
                     persistCurrentCharacter();
                 }
             });
@@ -1031,6 +1151,7 @@ public class MainActivity extends AppCompatActivity {
             ce.setTypeface(null, Typeface.BOLD);
             cCell.addView(ce);
             coinInputs.put(cd[0], ce);
+            coinCells.put(cd[0], cCell);
 
             GridLayout.LayoutParams cLp = new GridLayout.LayoutParams();
             cLp.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
@@ -1039,6 +1160,79 @@ public class MainActivity extends AppCompatActivity {
             coinsGrid.addView(cCell, cLp);
         }
         eqBox.addView(coinsGrid);
+
+        LinearLayout purseRow = new LinearLayout(this);
+        this.purseRow = purseRow;
+        purseRow.setOrientation(LinearLayout.HORIZONTAL);
+        purseRow.setGravity(Gravity.CENTER_VERTICAL);
+        tvCoinSummary = new TextView(this);
+        tvCoinSummary.setTextSize(10.5f);
+        tvCoinSummary.setTextColor(R20UiFactory.COLOR_MUTED);
+        purseRow.addView(tvCoinSummary, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button btnPurse = R20UiFactory.createPillButton(this, "💱 Bourse", 0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+        btnPurse.setContentDescription("Bourse : conversion et paiements");
+        btnPurse.setOnClickListener(v -> ExtensionDialogs.showCoinPurse(this, currentCharacter, this::refreshAfterSession));
+        purseRow.addView(btnPurse);
+        eqBox.addView(purseRow);
+
+        LinearLayout acRow = new LinearLayout(this);
+        acRow.setOrientation(LinearLayout.HORIZONTAL);
+        acRow.setGravity(Gravity.CENTER_VERTICAL);
+        tvArmorSummary = new TextView(this);
+        tvArmorSummary.setTextSize(10.5f);
+        tvArmorSummary.setTextColor(R20UiFactory.COLOR_MUTED);
+        acRow.addView(tvArmorSummary, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button btnAc = R20UiFactory.createPillButton(this, "🛡 CA", 0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+        btnAc.setContentDescription("Classe d'armure calculée");
+        btnAc.setOnClickListener(v -> ExtensionDialogs.showArmorClass(this, currentCharacter, () -> {
+            if (currentCharacter != null && etAc != null) {
+                isBindingUI = true;
+                try {
+                    etAc.setText(String.valueOf(currentCharacter.ac));
+                } finally {
+                    isBindingUI = false;
+                }
+            }
+            refreshAfterSession();
+        }));
+        acRow.addView(btnAc);
+        eqBox.addView(acRow);
+
+        LinearLayout searchRow = new LinearLayout(this);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        EditText eqSearch = new EditText(this);
+        eqSearch.setHint("🔎 Rechercher un objet");
+        eqSearch.setSingleLine(true);
+        eqSearch.setTextSize(12.5f);
+        eqSearch.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int st, int c, int a) {}
+            @Override public void onTextChanged(CharSequence s, int st, int b, int c) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                equipmentQuery = s.toString();
+                renderEquipmentList();
+            }
+        });
+        searchRow.addView(eqSearch, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Spinner eqSort = new Spinner(this);
+        String[] sortLabels = {"Ordre", "Nom", "Poids", "Catégorie"};
+        String[] sortKeys = {"", InventoryRules.SORT_NAME, InventoryRules.SORT_WEIGHT, InventoryRules.SORT_CATEGORY};
+        eqSort.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, sortLabels));
+        eqSort.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                String k = sortKeys[Math.max(0, Math.min(sortKeys.length - 1, position))];
+                if (!k.equals(equipmentSort)) {
+                    equipmentSort = k;
+                    renderEquipmentList();
+                }
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {}
+        });
+        searchRow.addView(eqSort);
+        eqBox.addView(searchRow);
 
         equipmentListContainer = new LinearLayout(this);
         equipmentListContainer.setOrientation(LinearLayout.VERTICAL);
@@ -1236,9 +1430,65 @@ public class MainActivity extends AppCompatActivity {
         R20UiFactory.addBoxFooterTitle(this, slotsBox, "Emplacements de sorts (Utilisés / Max)");
         col.addView(slotsBox);
 
+        pactSlotsBox = R20UiFactory.createR20Box(this);
+        LinearLayout pactRow = new LinearLayout(this);
+        pactRow.setOrientation(LinearLayout.HORIZONTAL);
+        pactRow.setGravity(Gravity.CENTER_VERTICAL);
+        tvPactSlots = new TextView(this);
+        tvPactSlots.setTextSize(13f);
+        tvPactSlots.setTypeface(null, Typeface.BOLD);
+        tvPactSlots.setTextColor(0xFF6D28D9);
+        pactRow.addView(tvPactSlots, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button pactUse = R20UiFactory.createPillButton(this, "Utiliser", R20UiFactory.COLOR_R20_RED_TINT, R20UiFactory.COLOR_R20_RED, 0xFFFCA5A5);
+        pactUse.setOnClickListener(v -> {
+            if (currentCharacter == null) return;
+            if (currentCharacter.pactSlotsUsed >= currentCharacter.pactSlotsMax) {
+                Toast.makeText(this, "Plus d'emplacement de pacte (repos court)", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            currentCharacter.pactSlotsUsed++;
+            refreshAfterSession();
+        });
+        pactRow.addView(pactUse);
+        Button pactRestore = R20UiFactory.createPillButton(this, "+1", 0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+        pactRestore.setOnClickListener(v -> {
+            if (currentCharacter == null || currentCharacter.pactSlotsUsed <= 0) return;
+            currentCharacter.pactSlotsUsed--;
+            refreshAfterSession();
+        });
+        LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        prLp.leftMargin = R20UiFactory.dp(this, 6);
+        pactRow.addView(pactRestore, prLp);
+        pactSlotsBox.addView(pactRow);
+        R20UiFactory.addBoxFooterTitle(this, pactSlotsBox, "Magie de pacte (rechargée au repos court)");
+        col.addView(pactSlotsBox);
+
         LinearLayout grimoireBox = R20UiFactory.createR20Box(this);
         spellsListContainer = new LinearLayout(this);
         spellsListContainer.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout prepRow = new LinearLayout(this);
+        prepRow.setOrientation(LinearLayout.VERTICAL);
+        tvPreparedCounter = new TextView(this);
+        tvPreparedCounter.setTextSize(12.5f);
+        tvPreparedCounter.setTypeface(null, Typeface.BOLD);
+        prepRow.addView(tvPreparedCounter);
+        Button btnPrepare = R20UiFactory.createPillButton(this, "📖 Repos long : changer les sorts préparés",
+                0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+        btnPrepare.setOnClickListener(v -> SessionDialogs.showPreparedSpellsPicker(this, currentCharacter, () -> {
+            renderSpellsList();
+            persistCurrentCharacter();
+        }));
+        prepRow.addView(btnPrepare);
+        Button btnRituals = R20UiFactory.createPillButton(this, "🕯 Rituels lançables sans emplacement",
+                0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+        btnRituals.setOnClickListener(v -> ExtensionDialogs.showRitualCaster(this, currentCharacter, this::refreshAfterSession));
+        LinearLayout.LayoutParams ritLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ritLp.topMargin = R20UiFactory.dp(this, 4);
+        prepRow.addView(btnRituals, ritLp);
+        prepRow.setPadding(0, 0, 0, R20UiFactory.dp(this, 6));
+        grimoireBox.addView(prepRow);
         grimoireBox.addView(spellsListContainer);
 
         btnAddSpell = R20UiFactory.createDashedAddButton(this, "+ Ajouter un sort ou tour de magie", R20UiFactory.COLOR_R20_RED);
@@ -1257,8 +1507,30 @@ public class MainActivity extends AppCompatActivity {
 
     private CompendiumTabView buildCompendiumSection() {
         return new CompendiumTabView(this, importedSpell -> {
-            if (currentCharacter == null) return;
-            currentCharacter.spells.add(importedSpell);
+            if (currentCharacter == null || importedSpell == null) return;
+            // Passe par addCompendiumEntryToSheet : niveau borné 0..9 et dédoublonnage (niveau + nom).
+            currentCharacter.addCompendiumEntryToSheet(new CharacterSheet.CompendiumEntry(
+                    "",
+                    CharacterSheet.CompendiumCategory.SPELLS,
+                    importedSpell.name,
+                    importedSpell.school,
+                    importedSpell.level,
+                    null,
+                    "",
+                    importedSpell.notes
+            ));
+            CharacterSheet.SpellItem added = currentCharacter.findSpell(importedSpell.name);
+            if (added != null) {
+                added.ritual |= importedSpell.ritual;
+                added.concentration |= importedSpell.concentration;
+                // Nouveau sort : préparé seulement s'il reste de la place sous le plafond.
+                int limit = currentCharacter.getPreparedSpellLimit();
+                if (limit >= 0 && added.level > 0 && !added.alwaysPrepared && added.prepared
+                        && currentCharacter.countPreparedAgainstLimit() > limit) {
+                    added.prepared = false;
+                    Toast.makeText(this, added.name + " ajouté non préparé (plafond " + limit + " atteint)", Toast.LENGTH_SHORT).show();
+                }
+            }
             renderSpellsList();
             persistCurrentCharacter();
         });
@@ -1274,11 +1546,11 @@ public class MainActivity extends AppCompatActivity {
         );
 
         String[][] tabs = {
-                {"stats", "📊\nStats"},
-                {"combat", "⚔️\nCombat"},
-                {"traits", "📜\nBio"},
-                {"spells", "✨\nSorts"},
-                {"compendium", "📖\nCompendium"}
+                {"stats", getString(R.string.nav_stats)},
+                {"combat", getString(R.string.nav_combat)},
+                {"traits", getString(R.string.nav_bio)},
+                {"spells", getString(R.string.nav_spells)},
+                {"compendium", getString(R.string.nav_compendium)}
         };
         for (String[] t : tabs) {
             final String key = t[0];
@@ -1294,7 +1566,7 @@ public class MainActivity extends AppCompatActivity {
             nav.addView(btn, lp);
         }
 
-        Button diceBtn = R20UiFactory.createPillButton(this, "🎲\nDés", 0xFF27272A, 0xFFFCD34D, 0xFFB45309);
+        Button diceBtn = R20UiFactory.createPillButton(this, getString(R.string.nav_dice), 0xFF27272A, 0xFFFCD34D, 0xFFB45309);
         diceBtn.setTextSize(10f);
         diceBtn.setOnClickListener(v -> diceTray.show());
         LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -1304,7 +1576,7 @@ public class MainActivity extends AppCompatActivity {
         return nav;
     }
 
-    private void switchMobileTab(String tab) {
+    void switchMobileTab(String tab) {
         activeMobileTab = tab;
         boolean isCompendium = "compendium".equals(tab);
         if (playerScrollView != null) {
@@ -1335,13 +1607,16 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void loadCharacterIntoUI(CharacterSheet c) {
+    void loadCharacterIntoUI(CharacterSheet c) {
         isBindingUI = true;
         currentCharacter = c;
 
         etName.setText(c.name);
         etClass.setText(c.clazz);
         etSubclass.setText(c.subclass);
+        applySubclassLockUi(c);
+        c.syncClassResources();
+        renderResources();
         etLevel.setText(String.valueOf(c.getTotalLevel()));
         etBackground.setText(c.background);
         etPlayerName.setText(c.playerName);
@@ -1402,6 +1677,12 @@ public class MainActivity extends AppCompatActivity {
         renderFeaturesList();
         renderSpellsList();
         applyEditModeToSheet();
+        refreshStatusBand();
+        refreshPactSlots();
+        if (sectionCompendium != null) {
+            // Chaque fiche conserve son propre état de compendium (filtres, recherche).
+            sectionCompendium.bindSheet(c);
+        }
 
         isBindingUI = false;
         persistCurrentCharacter();
@@ -1515,7 +1796,7 @@ public class MainActivity extends AppCompatActivity {
             );
             bonusBtn.setOnClickListener(v -> {
                 int b = parseIntSafe(atk.bonus, 0);
-                diceTray.rollD20WithMod("Attaque : " + atk.name, b);
+                rollCheck("Jet d'attaque — " + atk.name, b, RulesEngine.RollKind.ATTACK, null);
             });
             row.addView(bonusBtn);
 
@@ -1525,6 +1806,18 @@ public class MainActivity extends AppCompatActivity {
             });
             dmgEd.setText(atk.damage);
             row.addView(dmgEd, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            Button dmgRoll = R20UiFactory.createPillButton(this, "🎲", Color.TRANSPARENT, R20UiFactory.COLOR_R20_RED, Color.TRANSPARENT);
+            dmgRoll.setContentDescription("Lancer les dégâts");
+            dmgRoll.setOnClickListener(v -> {
+                String expr = RulesEngine.extractDiceExpression(atk.damage);
+                if (expr == null || RulesEngine.parseDiceExpression(expr) == null) {
+                    Toast.makeText(this, "Aucun jet de dés lisible (ex. 1d8 + 3)", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                diceTray.showContextualRoll("Dégâts — " + atk.name, expr, RulesEngine.RollMode.NORMAL, 20);
+            });
+            row.addView(dmgRoll);
 
             Button del = R20UiFactory.createPillButton(this, "✕", Color.TRANSPARENT, R20UiFactory.COLOR_MUTED, Color.TRANSPARENT);
             del.setVisibility(isEditMode ? View.VISIBLE : View.GONE);
@@ -1542,9 +1835,16 @@ public class MainActivity extends AppCompatActivity {
     private void renderEquipmentList() {
         equipmentListContainer.removeAllViews();
         if (currentCharacter == null) return;
-        for (int i = 0; i < currentCharacter.equipment.size(); i++) {
-            final int idx = i;
-            CharacterSheet.EquipmentItem item = currentCharacter.equipment.get(i);
+        refreshInventorySummaries();
+        List<CharacterSheet.EquipmentItem> visible = InventoryRules.filterAndSort(currentCharacter.equipment, equipmentQuery, equipmentSort);
+        if (visible.isEmpty() && !currentCharacter.equipment.isEmpty()) {
+            TextView none = new TextView(this);
+            none.setText("Aucun objet ne correspond à « " + equipmentQuery + " »");
+            none.setTextSize(11.5f);
+            none.setTextColor(R20UiFactory.COLOR_MUTED);
+            equipmentListContainer.addView(none);
+        }
+        for (CharacterSheet.EquipmentItem item : visible) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
@@ -1567,10 +1867,30 @@ public class MainActivity extends AppCompatActivity {
             nameEd.setText(item.name);
             row.addView(nameEd, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+            String tags = (item.equipped ? "E" : "") + (item.attuned ? "✦" : item.requiresAttunement ? "◇" : "")
+                    + (!InventoryRules.effectiveArmorType(item).isEmpty() ? "🛡" : "");
+            if (!tags.isEmpty()) {
+                TextView tag = new TextView(this);
+                tag.setText(tags);
+                tag.setTextSize(11f);
+                tag.setTypeface(null, Typeface.BOLD);
+                tag.setTextColor(item.equipped ? 0xFF166534 : R20UiFactory.COLOR_MUTED);
+                tag.setContentDescription((item.equipped ? "Équipé. " : "") + (item.attuned ? "Harmonisé. " : ""));
+                tag.setPadding(R20UiFactory.dp(this, 4), 0, R20UiFactory.dp(this, 2), 0);
+                row.addView(tag);
+            }
+            Button cfg = R20UiFactory.createPillButton(this, "⚙", Color.TRANSPARENT, R20UiFactory.COLOR_MUTED, Color.TRANSPARENT);
+            cfg.setContentDescription("Détails de " + item.name);
+            cfg.setOnClickListener(v -> ExtensionDialogs.showEquipmentEditor(this, currentCharacter, item, () -> {
+                renderEquipmentList();
+                persistCurrentCharacter();
+            }));
+            row.addView(cfg);
+
             Button del = R20UiFactory.createPillButton(this, "✕", Color.TRANSPARENT, R20UiFactory.COLOR_MUTED, Color.TRANSPARENT);
             del.setVisibility(isEditMode ? View.VISIBLE : View.GONE);
             del.setOnClickListener(v -> {
-                currentCharacter.equipment.remove(idx);
+                currentCharacter.equipment.remove(item);
                 renderEquipmentList();
                 persistCurrentCharacter();
             });
@@ -1640,13 +1960,49 @@ public class MainActivity extends AppCompatActivity {
             descEd.setTextSize(11.5f);
             card.addView(descEd);
 
+            if (f.usesMax > 0 || isEditMode) {
+                LinearLayout usesRow = new LinearLayout(this);
+                usesRow.setOrientation(LinearLayout.HORIZONTAL);
+                usesRow.setGravity(Gravity.CENTER_VERTICAL);
+                if (f.usesMax > 0) {
+                    String rechargeLbl = CharacterSheet.FeatureItem.RECHARGE_SHORT.equals(f.recharge) ? " • repos court"
+                            : CharacterSheet.FeatureItem.RECHARGE_LONG.equals(f.recharge) ? " • repos long" : "";
+                    Button useBtn = R20UiFactory.createPillButton(this,
+                            "Utiliser (" + f.usesCurrent + "/" + f.usesMax + rechargeLbl + ")",
+                            f.usesCurrent > 0 ? R20UiFactory.COLOR_R20_RED_TINT : 0xFFF4F4F5,
+                            f.usesCurrent > 0 ? R20UiFactory.COLOR_R20_RED : R20UiFactory.COLOR_MUTED, 0xFFFCA5A5);
+                    useBtn.setOnClickListener(v -> {
+                        if (f.usesCurrent <= 0) {
+                            Toast.makeText(this, "Plus de charge : attendez un repos", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        f.usesCurrent--;
+                        currentCharacter.addLog("Utilise " + f.name + " (" + f.usesCurrent + "/" + f.usesMax + ")");
+                        renderFeaturesList();
+                        persistCurrentCharacter();
+                    });
+                    usesRow.addView(useBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                }
+                Button gear = R20UiFactory.createPillButton(this, "⚙ Charges", Color.TRANSPARENT, R20UiFactory.COLOR_MUTED, 0xFFD4D4D8);
+                gear.setOnClickListener(v -> SessionDialogs.showFeatureChargesEditor(this, f, () -> {
+                    renderFeaturesList();
+                    persistCurrentCharacter();
+                }));
+                LinearLayout.LayoutParams gLp2 = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                gLp2.leftMargin = R20UiFactory.dp(this, 6);
+                usesRow.addView(gear, gLp2);
+                card.addView(usesRow);
+            }
+
             featuresListContainer.addView(card, lp);
         }
     }
 
-    private void renderSpellsList() {
+    void renderSpellsList() {
         spellsListContainer.removeAllViews();
         if (currentCharacter == null) return;
+        refreshPreparedCounter();
         for (int i = 0; i < currentCharacter.spells.size(); i++) {
             final int idx = i;
             CharacterSheet.SpellItem sp = currentCharacter.spells.get(i);
@@ -1682,6 +2038,12 @@ public class MainActivity extends AppCompatActivity {
             nameEd.setTypeface(null, Typeface.BOLD);
             top.addView(nameEd, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+            Button castBtn = R20UiFactory.createPillButton(this, "🎲", R20UiFactory.COLOR_R20_RED_TINT, R20UiFactory.COLOR_R20_RED, 0xFFFCA5A5);
+            castBtn.setContentDescription("Lancer le sort");
+            castBtn.setOnClickListener(v -> SessionDialogs.showSpellRoll(
+                    this, currentCharacter, sp, diceTray, this::refreshAfterSession));
+            top.addView(castBtn);
+
             Button del = R20UiFactory.createPillButton(this, "✕", Color.TRANSPARENT, R20UiFactory.COLOR_MUTED, Color.TRANSPARENT);
             del.setVisibility(isEditMode ? View.VISIBLE : View.GONE);
             del.setOnClickListener(v -> {
@@ -1691,6 +2053,7 @@ public class MainActivity extends AppCompatActivity {
             });
             top.addView(del);
             card.addView(top);
+            card.addView(buildSpellBadges(sp));
 
             String fullNotes = (sp.school != null && !sp.school.isEmpty() && (sp.notes == null || !sp.notes.startsWith(sp.school)))
                     ? sp.school + (sp.notes != null && !sp.notes.isEmpty() ? " • " + sp.notes : "")
@@ -1713,15 +2076,474 @@ public class MainActivity extends AppCompatActivity {
         if (currentCharacter == null) return;
         int mod = CharacterSheet.getAbilityMod(currentCharacter.getAbility(abKey))
                 + currentCharacter.getSkillRank(skKey) * CharacterSheet.getProficiencyBonus(currentCharacter.getTotalLevel());
-        diceTray.rollD20WithMod(skLabel, mod);
+        rollCheck(skLabel, mod, RulesEngine.RollKind.SKILL, abKey);
     }
 
     private void adjustHp(int delta) {
         if (currentCharacter == null) return;
-        currentCharacter.hpCurrent = Math.max(0, Math.min(currentCharacter.hpMax, currentCharacter.hpCurrent + delta));
-        etHpCurrent.setText(String.valueOf(currentCharacter.hpCurrent));
-        updateHpBar();
+        if (delta < 0) {
+            // Les PV temporaires absorbent les dégâts en premier.
+            int[] r = RulesEngine.applyDamage(currentCharacter.hpCurrent, currentCharacter.hpTemp, -delta);
+            currentCharacter.hpCurrent = r[0];
+            currentCharacter.hpTemp = r[1];
+            if (currentCharacter.concentrationSpell != null && !currentCharacter.concentrationSpell.isEmpty()) {
+                Toast.makeText(this, "Concentration (" + currentCharacter.concentrationSpell
+                        + ") : JS de CON DD " + RulesEngine.concentrationDc(-delta) + " — utilisez « 💥 Dégâts » pour le lancer",
+                        Toast.LENGTH_SHORT).show();
+            }
+        } else {
+            currentCharacter.hpCurrent = RulesEngine.applyHealing(currentCharacter.hpCurrent, currentCharacter.hpMax, delta);
+        }
+        refreshAfterSession();
+    }
+
+    /** Jet de d20 contextuel : maîtrise déjà incluse dans {@code mod}, conditions appliquées. */
+    private void rollCheck(String label, int mod, RulesEngine.RollKind kind, String abilityKey) {
+        if (currentCharacter == null) return;
+        RulesEngine.RollAdjust adj = RulesEngine.conditionAdjust(currentCharacter.conditions, kind, abilityKey);
+        // Attaques : seuil de critique du personnage (19 / 18 pour le Champion).
+        int crit = kind == RulesEngine.RollKind.ATTACK ? RulesEngine.critThreshold(currentCharacter) : 20;
+        diceTray.rollD20(label, mod, adj, crit);
+    }
+
+    private View buildStatusBand() {
+        LinearLayout band = R20UiFactory.createR20Box(this);
+
+        LinearLayout concRow = new LinearLayout(this);
+        concRow.setOrientation(LinearLayout.HORIZONTAL);
+        concRow.setGravity(Gravity.CENTER_VERTICAL);
+        tvConcentration = new TextView(this);
+        tvConcentration.setTextSize(12.5f);
+        tvConcentration.setTypeface(null, Typeface.BOLD);
+        tvConcentration.setTextColor(0xFF6D28D9);
+        tvConcentration.setOnClickListener(v -> SessionDialogs.showSetConcentration(this, currentCharacter, this::refreshAfterSession));
+        concRow.addView(tvConcentration, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        btnEndConcentration = R20UiFactory.createPillButton(this, "✕", Color.TRANSPARENT, R20UiFactory.COLOR_MUTED, 0xFFD4D4D8);
+        btnEndConcentration.setContentDescription("Mettre fin à la concentration");
+        btnEndConcentration.setOnClickListener(v -> {
+            if (currentCharacter == null || currentCharacter.concentrationSpell.isEmpty()) return;
+            currentCharacter.addLog("Fin de concentration (" + currentCharacter.concentrationSpell + ")");
+            currentCharacter.concentrationSpell = "";
+            refreshAfterSession();
+        });
+        concRow.addView(btnEndConcentration);
+        band.addView(concRow);
+
+        btnEffectsBadge = R20UiFactory.createPillButton(this, "", 0xFFFEF3C7, 0xFF92400E, 0xFFF59E0B);
+        btnEffectsBadge.setContentDescription("Ouvrir Effets et Malus");
+        btnEffectsBadge.setMinimumHeight(R20UiFactory.dp(this, DisplayProfile.MIN_TOUCH_DP));
+        btnEffectsBadge.setMinHeight(R20UiFactory.dp(this, DisplayProfile.MIN_TOUCH_DP));
+        btnEffectsBadge.setOnClickListener(v -> EffectsDialogs.showEffectsPanel(this, currentCharacter, this::refreshAfterSession));
+        btnEffectsBadge.setVisibility(View.GONE);
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        badgeLp.topMargin = R20UiFactory.dp(this, 4);
+        band.addView(btnEffectsBadge, badgeLp);
+
+        HorizontalScrollView condScroll = new HorizontalScrollView(this);
+        conditionsScroll = condScroll;
+        condScroll.setHorizontalScrollBarEnabled(false);
+        statusConditionsRow = new LinearLayout(this);
+        statusConditionsRow.setOrientation(LinearLayout.HORIZONTAL);
+        statusConditionsRow.setPadding(0, R20UiFactory.dp(this, 4), 0, R20UiFactory.dp(this, 4));
+        condScroll.addView(statusConditionsRow);
+        band.addView(condScroll);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        String[][] defs = {{"💥 Dégâts", "dmg"}, {"💚 Soins", "heal"}, {"🛡 PV temp.", "temp"}, {"⚠️ Effets", "cond"}};
+        for (String[] d : defs) {
+            Button b = R20UiFactory.createPillButton(this, d[0], 0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+            b.setOnClickListener(v -> {
+                if (currentCharacter == null) return;
+                switch (d[1]) {
+                    case "dmg":
+                        if (uiOptions.isEnabled(UiOptions.Flag.ADVANCED_DAMAGE)) {
+                            ExtensionDialogs.showHpCalculator(this, currentCharacter, false, diceTray, this::refreshAfterSession);
+                        } else {
+                            SessionDialogs.showDamageDialog(this, currentCharacter, diceTray, this::refreshAfterSession);
+                        }
+                        break;
+                    case "heal":
+                        if (uiOptions.isEnabled(UiOptions.Flag.ADVANCED_DAMAGE)) {
+                            ExtensionDialogs.showHpCalculator(this, currentCharacter, true, diceTray, this::refreshAfterSession);
+                        } else {
+                            SessionDialogs.showHealDialog(this, currentCharacter, this::refreshAfterSession);
+                        }
+                        break;
+                    case "temp":
+                        SessionDialogs.showTempHpDialog(this, currentCharacter, this::refreshAfterSession);
+                        break;
+                    default:
+                        EffectsDialogs.showEffectsPanel(this, currentCharacter, this::refreshAfterSession);
+                        break;
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMargins(R20UiFactory.dp(this, 2), 0, R20UiFactory.dp(this, 2), 0);
+            actions.addView(b, lp);
+        }
+        band.addView(actions);
+
+        R20UiFactory.addBoxFooterTitle(this, band, "État en jeu");
+        return band;
+    }
+
+    private void refreshStatusBand() {
+        if (tvConcentration == null || statusConditionsRow == null || currentCharacter == null) return;
+        String conc = currentCharacter.concentrationSpell != null ? currentCharacter.concentrationSpell : "";
+        tvConcentration.setText(conc.isEmpty()
+                ? "🧠 Aucune concentration (toucher pour choisir)"
+                : "🧠 Concentration : " + conc);
+        btnEndConcentration.setVisibility(conc.isEmpty() ? View.GONE : View.VISIBLE);
+
+        if (btnEffectsBadge != null) {
+            // Badge compact : au plus « N malus » (la concentration a déjà sa ligne dédiée).
+            String badge = UiOptions.effectsBadge(currentCharacter.conditions, "");
+            boolean show = uiOptions.isEnabled(UiOptions.Flag.EFFECTS_PANEL) && !badge.isEmpty();
+            btnEffectsBadge.setText(badge + "  ›");
+            btnEffectsBadge.setVisibility(show ? View.VISIBLE : View.GONE);
+        }
+        boolean listOnSheet = uiOptions.isEnabled(UiOptions.Flag.CONDITIONS_ON_SHEET) && !currentCharacter.conditions.isEmpty();
+        if (conditionsScroll != null) conditionsScroll.setVisibility(listOnSheet ? View.VISIBLE : View.GONE);
+        statusConditionsRow.removeAllViews();
+        if (!listOnSheet) return;
+        for (String key : currentCharacter.conditions) {
+            RulesEngine.Condition c = RulesEngine.Condition.fromKey(key);
+            if (c == null) continue;
+            Button chip = R20UiFactory.createPillButton(this, c.label, 0xFFFEF3C7, 0xFF92400E, 0xFFF59E0B);
+            chip.setTextSize(10.5f);
+            chip.setOnClickListener(v -> SessionDialogs.showConditionReminder(this, c));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = R20UiFactory.dp(this, 6);
+            statusConditionsRow.addView(chip, lp);
+        }
+    }
+
+    private void refreshPactSlots() {
+        if (pactSlotsBox == null || currentCharacter == null) return;
+        boolean has = currentCharacter.pactSlotsMax > 0;
+        pactSlotsBox.setVisibility(has ? View.VISIBLE : View.GONE);
+        if (has) {
+            int left = Math.max(0, currentCharacter.pactSlotsMax - currentCharacter.pactSlotsUsed);
+            tvPactSlots.setText("Disponibles : " + left + " / " + currentCharacter.pactSlotsMax
+                    + " • emplacements niv. " + currentCharacter.pactSlotLevel);
+        }
+    }
+
+    /** Rafraîchit les champs touchés par les actions de partie (repos, dégâts, sorts…) et sauvegarde. */
+    // ------------------------------------------------------------------------------------------
+    // Ressources de classe, sorts préparés, duplication
+    // ------------------------------------------------------------------------------------------
+
+    private View buildResourcesBox() {
+        LinearLayout box = R20UiFactory.createR20Box(this);
+        resourcesContainer = new LinearLayout(this);
+        resourcesContainer.setOrientation(LinearLayout.VERTICAL);
+        box.addView(resourcesContainer);
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        Button sync = R20UiFactory.createPillButton(this, "⟳ Ressources de classe", 0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+        sync.setOnClickListener(v -> {
+            if (currentCharacter == null) return;
+            int n = currentCharacter.syncClassResources();
+            Toast.makeText(this, n == 0 ? "Ressources déjà à jour" : n + " ressource(s) mise(s) à jour", Toast.LENGTH_SHORT).show();
+            refreshAfterSession();
+        });
+        Button add = R20UiFactory.createPillButton(this, "+ Ressource", 0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+        add.setOnClickListener(v -> SessionDialogs.showResourceEditor(this, currentCharacter, null, this::refreshAfterSession));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.setMargins(R20UiFactory.dp(this, 2), R20UiFactory.dp(this, 4), R20UiFactory.dp(this, 2), 0);
+        actions.addView(sync, lp);
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp2.setMargins(R20UiFactory.dp(this, 2), R20UiFactory.dp(this, 4), R20UiFactory.dp(this, 2), 0);
+        actions.addView(add, lp2);
+        box.addView(actions);
+        resourcesActionsRow = actions;
+        R20UiFactory.addBoxFooterTitle(this, box, "Ressources de classe / sous-classe");
+        return box;
+    }
+
+    private void renderResources() {
+        if (resourcesContainer == null) return;
+        resourcesContainer.removeAllViews();
+        if (currentCharacter == null) return;
+        boolean empty = currentCharacter.resources.isEmpty();
+        if (resourcesActionsRow != null) resourcesActionsRow.setVisibility(empty ? View.GONE : View.VISIBLE);
+        if (empty) {
+            // Boîte vide repliée sur une seule ligne (anti-surcharge) : texte court + deux actions compactes.
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            TextView none = new TextView(this);
+            none.setText("Aucune ressource de classe");
+            none.setTextSize(11.5f);
+            none.setTextColor(R20UiFactory.COLOR_MUTED);
+            row.addView(none, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            Button sync = R20UiFactory.createPillButton(this, "⟳", 0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+            sync.setContentDescription("Calculer les ressources de classe");
+            sync.setOnClickListener(v -> {
+                int n = currentCharacter.syncClassResources();
+                Toast.makeText(this, n == 0 ? "Aucune ressource pour ces classes" : n + " ressource(s) ajoutée(s)", Toast.LENGTH_SHORT).show();
+                refreshAfterSession();
+            });
+            row.addView(sync);
+            Button add = R20UiFactory.createPillButton(this, "+", 0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+            add.setContentDescription("Ajouter une ressource");
+            add.setOnClickListener(v -> SessionDialogs.showResourceEditor(this, currentCharacter, null, this::refreshAfterSession));
+            LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            addLp.leftMargin = R20UiFactory.dp(this, 4);
+            row.addView(add, addLp);
+            resourcesContainer.addView(row);
+            return;
+        }
+        for (CharacterSheet.ResourcePool p : currentCharacter.resources) {
+            if (p == null) continue;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, R20UiFactory.dp(this, 2), 0, R20UiFactory.dp(this, 2));
+            TextView tv = new TextView(this);
+            tv.setText(p.label + "  " + p.current + " / " + p.max + "\n"
+                    + (p.sourceClassOrSubclass.isEmpty() ? "" : p.sourceClassOrSubclass + " • ")
+                    + "recharge : " + CharacterSheet.ResourcePool.resetLabel(p.resetOn));
+            tv.setTextSize(12f);
+            tv.setTextColor(p.current > 0 ? R20UiFactory.COLOR_INK : R20UiFactory.COLOR_MUTED);
+            tv.setOnClickListener(v -> SessionDialogs.showResourceEditor(this, currentCharacter, p, this::refreshAfterSession));
+            row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            Button minus = R20UiFactory.createPillButton(this, "−1", R20UiFactory.COLOR_R20_RED_TINT, R20UiFactory.COLOR_R20_RED, 0xFFFCA5A5);
+            minus.setContentDescription("Utiliser " + p.label);
+            minus.setOnClickListener(v -> {
+                if (p.current <= 0) {
+                    Toast.makeText(this, p.label + " : épuisé (" + CharacterSheet.ResourcePool.resetLabel(p.resetOn) + ")", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                p.current--;
+                refreshAfterSession();
+            });
+            row.addView(minus);
+            Button plus = R20UiFactory.createPillButton(this, "+1", 0xFFF4F4F5, R20UiFactory.COLOR_INK, 0xFFD4D4D8);
+            plus.setOnClickListener(v -> {
+                if (p.current >= p.max) return;
+                p.current++;
+                refreshAfterSession();
+            });
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            plp.leftMargin = R20UiFactory.dp(this, 6);
+            row.addView(plus, plp);
+            resourcesContainer.addView(row);
+        }
+    }
+
+    private void refreshPreparedCounter() {
+        if (tvPreparedCounter == null || currentCharacter == null) return;
+        int limit = currentCharacter.getPreparedSpellLimit();
+        int always = 0;
+        for (CharacterSheet.SpellItem sp : currentCharacter.spells) if (sp != null && sp.alwaysPrepared) always++;
+        if (limit < 0) {
+            tvPreparedCounter.setText("Sorts connus (pas de préparation quotidienne)"
+                    + (always > 0 ? " • " + always + " toujours préparé(s)" : ""));
+            tvPreparedCounter.setTextColor(R20UiFactory.COLOR_MUTED);
+        } else {
+            int n = currentCharacter.countPreparedAgainstLimit();
+            tvPreparedCounter.setText("Préparés : " + n + " / " + limit
+                    + (always > 0 ? "  (+" + always + " toujours préparé(s))" : ""));
+            tvPreparedCounter.setTextColor(n > limit ? 0xFFB91C1C : R20UiFactory.COLOR_INK);
+        }
+    }
+
+    private TextView spellBadge(String text, int bg, int fg) {
+        TextView b = new TextView(this);
+        b.setText(text);
+        b.setTextSize(10f);
+        b.setTypeface(null, Typeface.BOLD);
+        b.setTextColor(fg);
+        b.setPadding(R20UiFactory.dp(this, 6), R20UiFactory.dp(this, 2), R20UiFactory.dp(this, 6), R20UiFactory.dp(this, 2));
+        b.setBackground(R20UiFactory.roundedBox(this, bg, bg, 0, 8));
+        return b;
+    }
+
+    private View buildSpellBadges(CharacterSheet.SpellItem sp) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, R20UiFactory.dp(this, 2), 0, R20UiFactory.dp(this, 2));
+        List<TextView> badges = new ArrayList<>();
+        int limit = currentCharacter.getPreparedSpellLimit();
+        boolean tech = uiOptions.isEnabled(UiOptions.Flag.TECH_BADGES);
+        if (sp.alwaysPrepared) {
+            badges.add(spellBadge("Toujours préparé" + (!tech || sp.getSourceSubclass().isEmpty() ? "" : " · " + sp.getSourceSubclass()),
+                    0xFFEDE9FE, 0xFF5B21B6));
+        } else if (sp.level > 0 && limit >= 0) {
+            TextView prep = spellBadge(sp.prepared ? "✓ Préparé" : "○ Non préparé",
+                    sp.prepared ? 0xFFDCFCE7 : 0xFFF4F4F5, sp.prepared ? 0xFF166534 : R20UiFactory.COLOR_MUTED);
+            prep.setOnClickListener(v -> {
+                if (!currentCharacter.togglePrepared(sp)) {
+                    Toast.makeText(this, "Plafond atteint (" + currentCharacter.getPreparedSpellLimit() + ") : retirez un sort préparé",
+                            Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                renderSpellsList();
+                persistCurrentCharacter();
+            });
+            badges.add(prep);
+        }
+        if (tech && sp.isRitual()) badges.add(spellBadge("Rituel", 0xFFE0F2FE, 0xFF075985));
+        if (tech && sp.isConcentration()) badges.add(spellBadge("Concentration", 0xFFFEF3C7, 0xFF92400E));
+        SpellCasting.Components comp = tech ? SpellCasting.componentsOf(sp) : new SpellCasting.Components();
+        if (!comp.isEmpty()) {
+            TextView cb = spellBadge(comp.badge(), comp.costGp > 0 ? 0xFFFFF7ED : 0xFFF4F4F5, comp.costGp > 0 ? 0xFF9A3412 : R20UiFactory.COLOR_MUTED);
+            cb.setContentDescription("Composantes " + comp.code() + (comp.costGp > 0 ? ", coût " + comp.costGp + " pièces d'or" : ""));
+            cb.setOnClickListener(v -> ExtensionDialogs.showComponentsInfo(this, sp));
+            badges.add(cb);
+        }
+        for (TextView b : badges) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = R20UiFactory.dp(this, 4);
+            row.addView(b, lp);
+        }
+        row.setVisibility(badges.isEmpty() ? View.GONE : View.VISIBLE);
+        return row;
+    }
+
+    void duplicateCurrentCharacter() {
+        if (currentCharacter == null) return;
         persistCurrentCharacter();
+        CharacterSheet copy = currentCharacter.duplicate("char_" + System.currentTimeMillis());
+        loadCharacterIntoUI(copy);
+        persistCurrentCharacter();
+        Toast.makeText(this, "Fiche dupliquée : " + copy.name, Toast.LENGTH_SHORT).show();
+    }
+
+    void refreshAfterSession() {
+        if (currentCharacter == null) return;
+        isBindingUI = true;
+        try {
+            etHpCurrent.setText(String.valueOf(currentCharacter.hpCurrent));
+            etHpTemp.setText(String.valueOf(currentCharacter.hpTemp));
+            etHitDiceCurrent.setText(currentCharacter.hitDiceCurrent);
+            for (int i = 0; i < 3; i++) {
+                deathSuccessBoxes[i].setChecked(currentCharacter.deathSuccess[i]);
+                deathFailBoxes[i].setChecked(currentCharacter.deathFail[i]);
+            }
+            for (int i = 0; i < 9; i++) {
+                slotUsedInputs[i].setText(String.valueOf(currentCharacter.spellSlotsUsed[i]));
+                slotMaxInputs[i].setText(String.valueOf(currentCharacter.spellSlotsMax[i]));
+            }
+            for (Map.Entry<String, EditText> entry : coinInputs.entrySet()) {
+                Integer val = currentCharacter.coins.get(entry.getKey());
+                String v = String.valueOf(val != null ? val : 0);
+                if (!v.equals(entry.getValue().getText().toString())) entry.getValue().setText(v);
+            }
+            if (etAc != null && !String.valueOf(currentCharacter.ac).equals(etAc.getText().toString())) {
+                etAc.setText(String.valueOf(currentCharacter.ac));
+            }
+        } finally {
+            isBindingUI = false;
+        }
+        refreshInventorySummaries();
+        updateHpBar();
+        refreshStatusBand();
+        refreshPactSlots();
+        renderFeaturesList();
+        renderResources();
+        refreshPreparedCounter();
+        persistCurrentCharacter();
+    }
+
+    /**
+     * Lecture + décodage JSON du cache compendium hors du thread UI (≈ 150-250 ms sur appareil),
+     * puis indexation dans l'onglet et lancement de la synchronisation Open5e. L'onglet Compendium
+     * n'étant pas visible au démarrage, rien n'est retardé pour l'utilisateur.
+     */
+    private void loadCompendiumCacheInBackground() {
+        final android.content.Context app = getApplicationContext();
+        try {
+            backgroundExecutor.execute(() -> {
+                final OnlineCompendiumSync.CompendiumBundle loaded = OnlineCompendiumSync.loadCachedOrFallback(app);
+                final CompendiumTabView.PreparedBundle prepared = CompendiumTabView.prepareBundle(loaded);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (compendiumBundle == null) {
+                        compendiumBundle = loaded;
+                        if (sectionCompendium != null) sectionCompendium.applyPreparedBundle(loaded, prepared);
+                    }
+                    startCompendiumSync(false);
+                });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            // Activité en cours de destruction : rien à charger.
+        }
+    }
+
+    /** Prépare les entrées du paquet en arrière-plan puis les fusionne dans l'onglet (thread UI). */
+    private void applyBundleOffUiThread(OnlineCompendiumSync.CompendiumBundle bundle) {
+        if (sectionCompendium == null || bundle == null) return;
+        try {
+            backgroundExecutor.execute(() -> {
+                final CompendiumTabView.PreparedBundle prepared = CompendiumTabView.prepareBundle(bundle);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed() || compendiumBundle != bundle) return; // réponse périmée
+                    sectionCompendium.applyPreparedBundle(bundle, prepared);
+                });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            // Activité détruite.
+        }
+    }
+
+    void startCompendiumSync(boolean userInitiated) {
+        OnlineCompendiumSync.syncFromOpen5e(this, new OnlineCompendiumSync.SyncCallback() {
+            @Override
+            public void onSuccess(OnlineCompendiumSync.CompendiumBundle bundle) {
+                if (isFinishing() || isDestroyed()) return;
+                compendiumBundle = bundle;
+                applyBundleOffUiThread(bundle);
+                if (userInitiated) {
+                    Toast.makeText(MainActivity.this,
+                            "Synchronisé : " + bundle.classNames.size() + " classes, "
+                                    + bundle.races.size() + " races, " + bundle.spells.size() + " sorts",
+                            Toast.LENGTH_LONG
+                    ).show();
+                }
+            }
+
+            @Override
+            public void onError(String message) {
+                if (isFinishing() || isDestroyed()) return;
+                // Conserve le cache local ou la base de secours hors ligne.
+                if (sectionCompendium != null) sectionCompendium.refreshFreshness();
+                if (userInitiated) {
+                    Toast.makeText(MainActivity.this,
+                            "Sync impossible (" + message + ") — cache conservé", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+    }
+
+    void confirmUndoLevelUp() {
+        if (currentCharacter == null || !currentCharacter.hasLevelSnapshot()) {
+            Toast.makeText(this, "Aucune montée de niveau à annuler", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("↩️ Annuler la dernière montée de niveau ?")
+                .setMessage("La fiche revient exactement à son état d'avant la montée de niveau "
+                        + "(classe, PV, capacités, sorts, caractéristiques).")
+                .setPositiveButton("Annuler la montée", (d, w) -> {
+                    CharacterSheet restored = currentCharacter.restoreLevelSnapshot();
+                    if (restored == null) {
+                        Toast.makeText(this, "Instantané illisible : annulation impossible", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    loadCharacterIntoUI(restored);
+                    Toast.makeText(this, "Retour au niveau " + restored.getTotalLevel(), Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Garder", null)
+                .show();
     }
 
     private void toggleEditMode() {
@@ -1784,14 +2606,11 @@ public class MainActivity extends AppCompatActivity {
         return Math.max(0, parseIntSafe(character.xp.replaceAll("\\D", ""), 0));
     }
 
-    private void performLongRest() {
+    void performLongRest() {
         if (currentCharacter == null) return;
 
-        currentCharacter.hpCurrent = currentCharacter.hpMax;
-        currentCharacter.hitDiceCurrent = String.valueOf(currentCharacter.getTotalLevel());
-        Arrays.fill(currentCharacter.deathSuccess, false);
-        Arrays.fill(currentCharacter.deathFail, false);
-        Arrays.fill(currentCharacter.spellSlotsUsed, 0);
+        String restSummary = currentCharacter.applyLongRest();
+        diceTray.record(restSummary);
         loadCharacterIntoUI(currentCharacter);
 
         int currentTotal = currentCharacter.getTotalLevel();
@@ -1832,88 +2651,48 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
+    /** Menu ⋮ par rubriques (voir {@link MainMenuController}). */
     private void showQuickActionsDialog() {
-        String[] options = {
-                "📖 Ouvrir l'onglet Compendium (Hors joueur)",
-                "🌐 Synchroniser Open5e (Classes, Races & Sorts)",
-                "🔮 Charger Esy Allah Lekalbar (PDF)",
-                "⚔️ Charger Zurvek Voidcarve (PDF)",
-                "✨ Charger Maelor (PDF)",
-                "📄 Nouvelle fiche vierge",
-                "💾 Exporter la fiche en JSON",
-                "☕ Repos Court",
-                "🏕️ Repos Long (avec Montée de niveau)",
-                "🗑️ Supprimer ce personnage"
-        };
-        new AlertDialog.Builder(this)
-                .setTitle("Actions VTT Vault")
-                .setItems(options, (d, which) -> {
-                    switch (which) {
-                        case 0:
-                            switchMobileTab("compendium");
-                            break;
-                        case 1:
-                            OnlineCompendiumSync.syncFromOpen5e(this, new OnlineCompendiumSync.SyncCallback() {
-                                @Override
-                                public void onSuccess(OnlineCompendiumSync.CompendiumBundle bundle) {
-                                    if (isFinishing() || isDestroyed()) return;
-                                    compendiumBundle = bundle;
-                                    if (sectionCompendium != null) {
-                                        sectionCompendium.updateFromCompendiumBundle(bundle);
-                                    }
-                                    Toast.makeText(MainActivity.this,
-                                            "Synchronisé : " + bundle.classNames.size() + " classes, "
-                                                    + bundle.races.size() + " races, " + bundle.spells.size() + " sorts",
-                                            Toast.LENGTH_LONG
-                                    ).show();
-                                }
-
-                                @Override
-                                public void onError(String message) {
-                                    if (isFinishing() || isDestroyed()) return;
-                                    Toast.makeText(
-                                            MainActivity.this,
-                                            "Sync impossible (" + message + ") — cache conservé",
-                                            Toast.LENGTH_SHORT
-                                    ).show();
-                                }
-                            });
-                            break;
-                        case 2:
-                            loadCharacterIntoUI(CharacterSheet.createEsyPreset());
-                            break;
-                        case 3:
-                            loadCharacterIntoUI(CharacterSheet.createZurvekPreset());
-                            break;
-                        case 4:
-                            loadCharacterIntoUI(CharacterSheet.createMaelorPreset());
-                            break;
-                        case 5:
-                            loadCharacterIntoUI(new CharacterSheet("char_" + System.currentTimeMillis()));
-                            break;
-                        case 6:
-                            triggerExportPicker();
-                            break;
-                        case 7:
-                            Toast.makeText(this, "Repos court : dépensez vos dés de vie.", Toast.LENGTH_SHORT).show();
-                            break;
-                        case 8:
-                            performLongRest();
-                            break;
-                        case 9:
-                            confirmDeleteCurrentCharacter();
-                            break;
-                    }
-                })
-                .show();
+        MainMenuController.show(this);
     }
 
-    private void confirmDeleteCurrentCharacter() {
+    void openUiOptions() {
+        EffectsDialogs.showUiOptions(this, this::flushPendingSave, () -> {
+            uiOptions = UiOptions.load(this);
+            applyUiOptions();
+        });
+    }
+
+    /** Applique les options d'affichage (visibilité des éléments optionnels) sans recréer l'écran. */
+    private void applyUiOptions() {
+        if (uiOptions == null) uiOptions = new UiOptions();
+        View init = headerActionButtons.get("init");
+        if (init != null) init.setVisibility(EffectsDialogs.visibleIf(uiOptions.isEnabled(UiOptions.Flag.INITIATIVE)));
+        View quick = headerActionButtons.get("quick");
+        if (quick != null) quick.setVisibility(EffectsDialogs.visibleIf(uiOptions.isEnabled(UiOptions.Flag.QUICK_VIEW)));
+        boolean purse = uiOptions.isEnabled(UiOptions.Flag.DETAILED_PURSE);
+        if (purseRow != null) purseRow.setVisibility(EffectsDialogs.visibleIf(purse));
+        for (Map.Entry<String, View> e : coinCells.entrySet()) {
+            e.getValue().setVisibility(EffectsDialogs.visibleIf(purse || "gp".equals(e.getKey())));
+        }
+        refreshStatusBand();
+        if (currentCharacter != null) renderSpellsList();
+    }
+
+    void confirmDeleteCurrentCharacter() {
         if (currentCharacter == null) return;
         new AlertDialog.Builder(this)
                 .setTitle("Supprimer le personnage ?")
                 .setMessage("Voulez-vous supprimer définitivement \"" + currentCharacter.name + "\" ?")
                 .setPositiveButton("Supprimer", (dialog, which) -> {
+                    if (currentCharacter.id != null && currentCharacter.id.startsWith("preset_")) {
+                        // Un préréglage supprimé ne doit pas réapparaître au prochain démarrage.
+                        SharedPreferences sp = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+                        Set<String> del = new HashSet<>(sp.getStringSet(KEY_DELETED_PRESETS, java.util.Collections.emptySet()));
+                        del.add(currentCharacter.id);
+                        sp.edit().putStringSet(KEY_DELETED_PRESETS, del).apply();
+                    }
+                    sheetJsonCache.remove(currentCharacter.id);
                     savedCharacters.remove(currentCharacter);
                     if (savedCharacters.isEmpty()) {
                         savedCharacters.add(new CharacterSheet("char_" + System.currentTimeMillis()));
@@ -1925,7 +2704,7 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
-    private void triggerImportPicker() {
+    void triggerImportPicker() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
@@ -1937,7 +2716,7 @@ public class MainActivity extends AppCompatActivity {
         importLauncher.launch(Intent.createChooser(intent, "Importer une fiche PDF, JSON ou texte"));
     }
 
-    private void triggerExportPicker() {
+    void triggerExportPicker() {
         if (currentCharacter == null) return;
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -1953,6 +2732,7 @@ public class MainActivity extends AppCompatActivity {
         String mimeType = getContentResolver().getType(uri);
         String pathLower = uri.toString().toLowerCase(Locale.ROOT);
         boolean isPdf = "application/pdf".equalsIgnoreCase(mimeType) || pathLower.endsWith(".pdf");
+        snapshotSheetsAsync(isPdf ? "avant import PDF" : "avant import fichier");
 
         if (isPdf) {
             Toast.makeText(this, "Lecture du fichier PDF en cours...", Toast.LENGTH_SHORT).show();
@@ -1961,22 +2741,28 @@ public class MainActivity extends AppCompatActivity {
                     PdfCharacterImporter.ImportResult res = PdfCharacterImporter.importFromPdfUri(this, uri);
                     mainHandler.post(() -> {
                         if (isFinishing() || isDestroyed()) return;
-                        loadCharacterIntoUI(res.sheet);
+                        // Équivalent de CharacterSheet.fromJson(res.jsonPayload) : fiche déjà construite par l'import.
+                        CharacterSheet importedSheet = res.sheet != null
+                                ? res.sheet
+                                : PdfCharacterImporter.buildSheetFromJson(res.jsonPayload, null);
+                        if (sectionCompendium != null) {
+                            // La nouvelle fiche hérite des filtres actifs (pas de réinitialisation).
+                            sectionCompendium.exportStateToSheet(importedSheet);
+                        }
+                        loadCharacterIntoUI(importedSheet);
+                        AppDiagnostics.recordPdfImport(this, importedSheet.name, res.pageCount,
+                                res.warnings.size(), res.usedOcr);
                         Toast.makeText(
                                 this,
-                                "PDF \"" + res.sheet.name + "\" importé (" + res.pageCount + " p.)"
+                                "PDF \"" + importedSheet.name + "\" importé (" + res.pageCount + " p.)"
                                         + (res.usedOcr ? " par OCR." : "."),
                                 Toast.LENGTH_LONG
                         ).show();
-                        if (!res.warnings.isEmpty()) {
-                            StringBuilder msg = new StringBuilder();
-                            for (String w : res.warnings) msg.append("• ").append(w).append("\n\n");
-                            new AlertDialog.Builder(this)
-                                    .setTitle("Import : " + res.warnings.size() + " point(s) à vérifier")
-                                    .setMessage(msg.toString().trim())
-                                    .setPositiveButton("Compris", null)
-                                    .show();
-                        }
+                        // Revue : points à vérifier + choix de ce qui part dans le Compendium.
+                        SessionDialogs.showImportReview(this, res, sectionCompendium, () -> {
+                            loadCharacterIntoUI(currentCharacter);
+                            persistCurrentCharacter();
+                        });
                     });
                 } catch (IOException | RuntimeException | OutOfMemoryError e) {
                     mainHandler.post(() -> {
@@ -1993,42 +2779,71 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
-        try (InputStream is = getContentResolver().openInputStream(uri)) {
-            if (is == null) return;
-            BufferedReader reader = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = reader.readLine()) != null) sb.append(line).append('\n');
-            String raw = sb.toString().trim();
-            if (raw.startsWith("{")) {
-                JSONObject json = new JSONObject(raw);
-                CharacterSheet imported = CharacterSheet.fromJson(json);
-                imported.id = "import_" + System.currentTimeMillis();
-                loadCharacterIntoUI(imported);
-                if (sectionCompendium != null) {
-                    sectionCompendium.appendFromCharacterSheet(imported);
+        // Lecture (bornée) et décodage hors du thread UI ; la fiche est liée à l'écran ensuite.
+        backgroundExecutor.execute(() -> {
+            String raw;
+            JSONObject json = null;
+            CharacterSheet parsed = null;
+            String error = null;
+            try (InputStream is = getContentResolver().openInputStream(uri)) {
+                if (is == null) return;
+                raw = NetIO.readBounded(is, NetIO.MAX_RESPONSE_CHARS).trim();
+                if (raw.startsWith("{")) {
+                    json = new JSONObject(raw);
+                    parsed = CharacterSheet.fromJson(json);
+                } else {
+                    parsed = new CharacterSheet("import_" + System.currentTimeMillis());
+                    parsed.backstory = raw.substring(0, Math.min(raw.length(), 4000));
                 }
-                Toast.makeText(this, "Fiche \"" + imported.name + "\" importée et ajoutée au Compendium", Toast.LENGTH_SHORT).show();
-            } else {
-                CharacterSheet blank = new CharacterSheet("import_" + System.currentTimeMillis());
-                blank.backstory = raw.substring(0, Math.min(raw.length(), 4000));
-                loadCharacterIntoUI(blank);
-                Toast.makeText(this, "Texte importé dans l'historique", Toast.LENGTH_SHORT).show();
+            } catch (IOException | JSONException | RuntimeException e) {
+                error = e.getMessage();
             }
-        } catch (IOException | JSONException e) {
-            Toast.makeText(this, "Erreur d'importation", Toast.LENGTH_SHORT).show();
-        }
+            final JSONObject fJson = json;
+            final CharacterSheet fSheet = parsed;
+            final String fError = error;
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (fSheet == null) {
+                    Toast.makeText(this, "Erreur d'importation" + (fError != null ? " : " + fError : ""), Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (fJson == null) {
+                    loadCharacterIntoUI(fSheet);
+                    Toast.makeText(this, "Texte importé dans l'historique", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                fSheet.id = "import_" + System.currentTimeMillis();
+                if (sectionCompendium != null && !fJson.has("compendiumState")) {
+                    // Fiche sans état de compendium : elle hérite des filtres actifs.
+                    sectionCompendium.exportStateToSheet(fSheet);
+                }
+                loadCharacterIntoUI(fSheet);
+                if (sectionCompendium != null) {
+                    sectionCompendium.appendFromCharacterSheet(fSheet);
+                }
+                Toast.makeText(this, "Fiche \"" + fSheet.name + "\" importée et ajoutée au Compendium", Toast.LENGTH_SHORT).show();
+            });
+        });
     }
 
     private void writeTextToUri(Uri uri, String content) {
-        try (OutputStream os = getContentResolver().openOutputStream(uri)) {
-            if (os != null) {
-                os.write(content.getBytes(StandardCharsets.UTF_8));
-                Toast.makeText(this, "Fiche exportée en JSON", Toast.LENGTH_SHORT).show();
+        // Écriture hors du thread UI (le JSON est déjà sérialisé par l'appelant).
+        backgroundExecutor.execute(() -> {
+            boolean ok = false;
+            try (OutputStream os = getContentResolver().openOutputStream(uri)) {
+                if (os != null) {
+                    os.write(content.getBytes(StandardCharsets.UTF_8));
+                    ok = true;
+                }
+            } catch (IOException e) {
+                ok = false;
             }
-        } catch (IOException e) {
-            Toast.makeText(this, "Erreur d'exportation", Toast.LENGTH_SHORT).show();
-        }
+            final boolean fOk = ok;
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                Toast.makeText(this, fOk ? "Fiche exportée en JSON" : "Erreur d'exportation", Toast.LENGTH_SHORT).show();
+            });
+        });
     }
 
     private CharacterSheet findCharacterById(String id) {
@@ -2043,27 +2858,47 @@ public class MainActivity extends AppCompatActivity {
         savedCharacters.clear();
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         String raw = prefs.getString(KEY_CHARS, null);
-        if (raw != null) {
-            try {
-                JSONArray arr = new JSONArray(raw);
-                for (int i = 0; i < arr.length(); i++) {
-                    savedCharacters.add(CharacterSheet.fromJson(arr.getJSONObject(i)));
-                }
-            } catch (JSONException ignored) {}
-        }
-        List<CharacterSheet> presets = Arrays.asList(
-                CharacterSheet.createEsyPreset(),
-                CharacterSheet.createZurvekPreset(),
-                CharacterSheet.createMaelorPreset()
-        );
-        for (CharacterSheet p : presets) {
-            if (findCharacterById(p.id) == null) {
-                savedCharacters.add(p);
-            }
-        }
+        corruptedSheetsRaw = null;
+        skippedSheetEntries = 0;
+        SheetStorage.ParseResult parsed = SheetStorage.parseSheets(raw);
+        savedCharacters.addAll(parsed.sheets);
+        skippedSheetEntries = parsed.skipped; // une fiche illisible ne fait pas perdre les autres
+        if (parsed.hasLoss()) corruptedSheetsRaw = raw;
+        // Préréglages construits seulement s'ils manquent (évite 3 constructions complètes à chaque démarrage).
+        Set<String> deletedPresets = prefs.getStringSet(KEY_DELETED_PRESETS, java.util.Collections.emptySet());
+        if (findCharacterById("preset_esy") == null && !deletedPresets.contains("preset_esy")) savedCharacters.add(CharacterSheet.createEsyPreset());
+        if (findCharacterById("preset_zurvek") == null && !deletedPresets.contains("preset_zurvek")) savedCharacters.add(CharacterSheet.createZurvekPreset());
+        if (findCharacterById("preset_maelor") == null && !deletedPresets.contains("preset_maelor")) savedCharacters.add(CharacterSheet.createMaelorPreset());
     }
 
-    private void persistCurrentCharacter() {
+    /** Sous-classe verrouillée ou multiclasse : champ en lecture seule, édition via l'éditeur dédié. */
+    private void applySubclassLockUi(CharacterSheet c) {
+        if (etSubclass == null || c == null) return;
+        boolean locked = false;
+        for (CharacterSheet.ClassLevelEntry e : c.classLevels) {
+            if (e != null && e.subclassLocked) locked = true;
+        }
+        boolean readOnly = locked || c.classLevels.size() > 1;
+        etSubclass.setFocusable(!readOnly);
+        etSubclass.setFocusableInTouchMode(!readOnly);
+        etSubclass.setCursorVisible(!readOnly);
+        etSubclass.setHint(readOnly ? "🔒 Sous-classe (toucher pour corriger)" : "Sous-classe / Archétype...");
+        etSubclass.setOnClickListener(readOnly ? v -> openSubclassEditor() : null);
+        etSubclass.setOnLongClickListener(v -> {
+            openSubclassEditor();
+            return true;
+        });
+    }
+
+    void openSubclassEditor() {
+        if (currentCharacter == null) return;
+        SessionDialogs.showSubclassEditor(this, currentCharacter, () -> {
+            loadCharacterIntoUI(currentCharacter);
+            persistCurrentCharacter();
+        });
+    }
+
+    void persistCurrentCharacter() {
         if (currentCharacter == null) return;
         int idx = -1;
         for (int i = 0; i < savedCharacters.size(); i++) {
@@ -2075,12 +2910,134 @@ public class MainActivity extends AppCompatActivity {
         if (idx >= 0) savedCharacters.set(idx, currentCharacter);
         else savedCharacters.add(currentCharacter);
 
-        JSONArray arr = new JSONArray();
-        for (CharacterSheet c : savedCharacters) arr.put(c.toJson());
-        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
-                .putString(KEY_CHARS, arr.toString())
-                .putString(KEY_ACTIVE, currentCharacter.id)
-                .apply();
+        // Sauvegarde regroupée : une rafale de modifications (frappe, liaison de la fiche, repos…)
+        // ne produit qu'une sérialisation, PERSIST_DEBOUNCE_MS après la dernière modification.
+        // flushPendingSave() force l'écriture (onPause / onStop, changement de fiche).
+        dirtySheetIds.add(currentCharacter.id);
+        persistHandler.removeCallbacks(persistRunnable);
+        persistHandler.postDelayed(persistRunnable, PERSIST_DEBOUNCE_MS);
+    }
+
+    /** JSON de toutes les fiches tel qu'enregistré (après écriture des modifications en attente). */
+    private String currentSheetsJson() {
+        flushPendingSave();
+        return getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(KEY_CHARS, null);
+    }
+
+    /** Instantané horodaté de toutes les fiches, écrit hors du thread UI. */
+    private void snapshotSheetsAsync(String reason) {
+        String json = currentSheetsJson();
+        if (json == null) return;
+        final android.content.Context app = getApplicationContext();
+        backgroundExecutor.execute(() -> BackupStore.snapshot(app, json, reason));
+    }
+
+    /** Remplace toutes les fiches par un instantané (l'état courant est sauvegardé avant). */
+    void restoreSheetsFromJson(String json) {
+        SheetStorage.ParseResult parsed = SheetStorage.parseSheets(json);
+        List<CharacterSheet> restored = parsed.sheets;
+        if (parsed.corrupted) {
+            Toast.makeText(this, "Instantané illisible", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (restored.isEmpty()) {
+            Toast.makeText(this, "Instantané vide", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (corruptedSheetsRaw == null) snapshotSheetsAsync("avant restauration");
+        corruptedSheetsRaw = null;
+        String activeId = currentCharacter != null ? currentCharacter.id : null;
+        savedCharacters.clear();
+        savedCharacters.addAll(restored);
+        sheetJsonCache.clear();
+        for (CharacterSheet c : savedCharacters) dirtySheetIds.add(c.id);
+        CharacterSheet next = findCharacterById(activeId);
+        loadCharacterIntoUI(next != null ? next : savedCharacters.get(0));
+        persistCurrentCharacter();
+        flushPendingSave();
+        Toast.makeText(this, restored.size() + " fiche(s) restaurée(s)", Toast.LENGTH_LONG).show();
+    }
+
+    /** Sauvegarde illisible au démarrage : copie brute conservée, restauration proposée. */
+    private void handleCorruptedSheets() {
+        final String raw = corruptedSheetsRaw;
+        final int skipped = skippedSheetEntries;
+        final android.content.Context app = getApplicationContext();
+        backgroundExecutor.execute(() -> {
+            if (raw != null) BackupStore.keepCorrupted(app, raw);
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                new AlertDialog.Builder(this)
+                        .setTitle("⚠️ Sauvegarde endommagée")
+                        .setMessage((skipped > 0 ? skipped + " fiche(s) illisible(s) ignorée(s)." : "Les fiches enregistrées sont illisibles.")
+                                + "\nUne copie brute a été conservée. Restaurer un instantané automatique ?")
+                        .setPositiveButton("Restaurer…", (d, w) -> ExtensionDialogs.showBackups(this, backgroundExecutor, this::restoreSheetsFromJson))
+                        .setNegativeButton("Ignorer", null)
+                        .show();
+            });
+        });
+    }
+
+    /** Résumés de la bourse et de la CA calculée sous l'inventaire. */
+    private void refreshInventorySummaries() {
+        if (currentCharacter == null) return;
+        if (tvCoinSummary != null) tvCoinSummary.setText(CoinPurse.summary(currentCharacter.coins));
+        if (tvArmorSummary != null) {
+            InventoryRules.ArmorClassResult r = InventoryRules.computeArmorClass(currentCharacter);
+            tvArmorSummary.setText("CA calculée " + r.total + (r.total != currentCharacter.ac ? " (fiche : " + currentCharacter.ac + ")" : " ✓")
+                    + " • Harmonisation " + InventoryRules.countAttuned(currentCharacter.equipment) + "/" + InventoryRules.MAX_ATTUNED
+                    + " • Poids " + InventoryRules.formatWeight(InventoryRules.totalWeight(currentCharacter.equipment) + CoinPurse.weightPounds(currentCharacter.coins)));
+        }
+    }
+
+    private static final long PERSIST_DEBOUNCE_MS = 400L;
+    private final Handler persistHandler = new Handler(Looper.getMainLooper());
+    private final Runnable persistRunnable = this::flushPendingSave;
+    /** JSON déjà sérialisé par fiche (id -> JSON) : seules les fiches modifiées sont resérialisées. */
+    private final Map<String, String> sheetJsonCache = new HashMap<>();
+    private final Set<String> dirtySheetIds = new HashSet<>();
+
+    /** Écrit immédiatement les fiches modifiées (thread UI ; écriture disque asynchrone via apply()). */
+    void flushPendingSave() {
+        persistHandler.removeCallbacks(persistRunnable);
+        if (dirtySheetIds.isEmpty()) return; // rien de modifié depuis la dernière écriture
+        String all = SheetStorage.serializeSheets(savedCharacters, sheetJsonCache, dirtySheetIds);
+        dirtySheetIds.clear();
+        SharedPreferences.Editor ed = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                .putString(KEY_CHARS, all);
+        if (currentCharacter != null) ed.putString(KEY_ACTIVE, currentCharacter.id);
+        ed.apply();
+    }
+
+    /**
+     * Build debug uniquement : StrictMode signale dans logcat (tag « StrictMode ») toute lecture ou
+     * écriture disque, tout accès réseau et toute fuite sur le thread principal. Journalisation
+     * seulement : jamais de plantage.
+     */
+    private void enableStrictModeInDebug() {
+        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
+        android.os.StrictMode.setThreadPolicy(new android.os.StrictMode.ThreadPolicy.Builder()
+                .detectNetwork()
+                .detectCustomSlowCalls()
+                .penaltyLog()
+                .build());
+        android.os.StrictMode.setVmPolicy(new android.os.StrictMode.VmPolicy.Builder()
+                .detectLeakedClosableObjects()
+                .detectActivityLeaks()
+                .penaltyLog()
+                .build());
+    }
+
+    @Override
+    protected void onPause() {
+        flushPendingSave();
+        super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        flushPendingSave();
+        super.onStop();
     }
 
     private void refreshSpinner() {

@@ -330,6 +330,7 @@ public final class PdfCharacterImporter {
         }
 
         JSONObject json = new SheetParser(pages, renderer, ocr, warnings).parse();
+        consolidateLists(json, warnings);
         CharacterSheet sheet = buildSheetFromJson(json, displayName);
         if (json.optString("name", "").trim().isEmpty()) {
             warnings.add("Nom du personnage illisible : nom repris du fichier (« " + sheet.name + " »).");
@@ -338,6 +339,105 @@ public final class PdfCharacterImporter {
             json.put("importWarnings", new JSONArray(warnings));
         } catch (JSONException ignored) {}
         return new ImportResult(sheet, json, dumpText(pages), pageCount, hadText, ocrPages > 0, warnings);
+    }
+
+    /**
+     * Cohérence des listes extraites avant sérialisation : sorts (niveau 0..9, dédoublonnés par
+     * niveau + nom), capacités (dédoublonnées par nom), équipement (quantités cumulées par nom),
+     * emplacements de sorts (max >= 0, 0 <= dépensés <= max, index 0..8).
+     */
+    static void consolidateLists(JSONObject root, List<String> warnings) {
+        if (root == null) return;
+        try {
+            JSONArray spellsIn = root.optJSONArray("spells");
+            if (spellsIn != null) {
+                Map<String, JSONObject> byKey = new LinkedHashMap<>();
+                for (int i = 0; i < spellsIn.length(); i++) {
+                    JSONObject sp = spellsIn.optJSONObject(i);
+                    if (sp == null) continue;
+                    String name = sp.isNull("name") ? "" : sp.optString("name", "").trim();
+                    if (name.isEmpty()) continue;
+                    int lvl = Math.max(0, Math.min(9, sp.optInt("level", 0)));
+                    sp.put("name", name);
+                    sp.put("level", lvl);
+                    String key = lvl + "::" + name.toLowerCase(Locale.ROOT);
+                    JSONObject existing = byKey.get(key);
+                    if (existing == null) {
+                        byKey.put(key, sp);
+                    } else if (existing.optString("notes", "").trim().isEmpty()) {
+                        existing.put("notes", sp.optString("notes", ""));
+                        if (existing.optString("school", "").trim().isEmpty()) {
+                            existing.put("school", sp.optString("school", ""));
+                        }
+                    }
+                }
+                root.put("spells", new JSONArray(byKey.values()));
+            }
+
+            JSONArray featuresIn = root.optJSONArray("features");
+            if (featuresIn != null) {
+                Map<String, JSONObject> byName = new LinkedHashMap<>();
+                for (int i = 0; i < featuresIn.length(); i++) {
+                    JSONObject f = featuresIn.optJSONObject(i);
+                    if (f == null) continue;
+                    String name = f.isNull("name") ? "" : f.optString("name", "").trim();
+                    if (name.isEmpty()) continue;
+                    String key = name.toLowerCase(Locale.ROOT);
+                    JSONObject existing = byName.get(key);
+                    if (existing == null) {
+                        byName.put(key, f);
+                    } else if (existing.optString("desc", "").trim().isEmpty()) {
+                        existing.put("desc", f.optString("desc", ""));
+                    }
+                }
+                root.put("features", new JSONArray(byName.values()));
+            }
+
+            JSONArray equipmentIn = root.optJSONArray("equipment");
+            if (equipmentIn != null) {
+                Map<String, JSONObject> byName = new LinkedHashMap<>();
+                for (int i = 0; i < equipmentIn.length(); i++) {
+                    JSONObject eq = equipmentIn.optJSONObject(i);
+                    if (eq == null) continue;
+                    String name = eq.isNull("name") ? "" : eq.optString("name", "").trim();
+                    if (name.isEmpty()) continue;
+                    int qty = Math.max(0, eq.optInt("qty", 0));
+                    String key = name.toLowerCase(Locale.ROOT);
+                    JSONObject existing = byName.get(key);
+                    if (existing == null) {
+                        eq.put("name", name);
+                        eq.put("qty", qty);
+                        byName.put(key, eq);
+                    } else {
+                        existing.put("qty", existing.optInt("qty", 0) + qty);
+                    }
+                }
+                root.put("equipment", new JSONArray(byName.values()));
+            }
+
+            JSONArray max = root.optJSONArray("spellSlotsMax");
+            JSONArray used = root.optJSONArray("spellSlotsUsed");
+            if (max != null && used != null) {
+                boolean clamped = false;
+                JSONArray newMax = new JSONArray();
+                JSONArray newUsed = new JSONArray();
+                for (int i = 0; i < 9; i++) {
+                    int m = Math.max(0, max.optInt(i, 0));
+                    int u = used.optInt(i, 0);
+                    int cu = Math.max(0, Math.min(u, m));
+                    if (cu != u) clamped = true;
+                    newMax.put(m);
+                    newUsed.put(cu);
+                }
+                root.put("spellSlotsMax", newMax);
+                root.put("spellSlotsUsed", newUsed);
+                if (clamped && warnings != null) {
+                    warnings.add("Emplacements dépensés supérieurs au total (ou négatifs) : ramenés dans les limites, à vérifier.");
+                }
+            }
+        } catch (JSONException e) {
+            if (warnings != null) warnings.add("Consolidation des listes importées incomplète : " + e.getMessage());
+        }
     }
 
     public static CharacterSheet buildSheetFromJson(JSONObject json, String fallbackName) {

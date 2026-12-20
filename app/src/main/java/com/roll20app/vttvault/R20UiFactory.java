@@ -31,6 +31,9 @@ public final class R20UiFactory {
     public static final int COLOR_BORDER = 0xFF3F3F46;
     public static final int COLOR_BORDER_LIGHT = 0xFFD4D4D8;
 
+    /** Zone tactile minimale des boutons (dp) imposée par le profil d'affichage (0 = aucune). */
+    public static volatile int minTouchTargetDp = 0;
+
     private R20UiFactory() {}
 
     public static int dp(Context ctx, int value) {
@@ -87,7 +90,7 @@ public final class R20UiFactory {
         parent.addView(divider, divLp);
 
         TextView tv = new TextView(ctx);
-        tv.setText(title.toUpperCase());
+        tv.setText(title != null ? title.toUpperCase(java.util.Locale.ROOT) : "");
         tv.setTextSize(9.5f);
         tv.setTypeface(null, Typeface.BOLD);
         tv.setTextColor(COLOR_BORDER);
@@ -143,7 +146,7 @@ public final class R20UiFactory {
         lbl.setTypeface(null, Typeface.BOLD);
         lbl.setTextColor(COLOR_BORDER);
         lbl.setGravity(Gravity.CENTER);
-        lbl.setOnClickListener(v -> onRollClicked.run());
+        lbl.setOnClickListener(v -> { if (onRollClicked != null) onRollClicked.run(); });
         card.addView(lbl);
 
         EditText scoreEd = new EditText(ctx);
@@ -161,7 +164,7 @@ public final class R20UiFactory {
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
                 try {
                     int val = Integer.parseInt(s.toString().trim());
-                    onScoreChanged.accept(val);
+                    if (onScoreChanged != null) onScoreChanged.accept(val);
                 } catch (NumberFormatException ignored) {}
             }
             @Override public void afterTextChanged(Editable s) {}
@@ -180,7 +183,7 @@ public final class R20UiFactory {
         oval.setTextColor(COLOR_INK);
         oval.setGravity(Gravity.CENTER);
         oval.setBackground(roundedBox(ctx, COLOR_CARD, 0xFF27272A, 1, 999));
-        oval.setOnClickListener(v -> onRollClicked.run());
+        oval.setOnClickListener(v -> { if (onRollClicked != null) onRollClicked.run(); });
 
         FrameLayout.LayoutParams ovalLp = new FrameLayout.LayoutParams(dp(ctx, 48), dp(ctx, 24));
         ovalLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
@@ -199,10 +202,11 @@ public final class R20UiFactory {
         btn.setTextColor(textColor);
         btn.setBackground(roundedBox(ctx, fillColor, strokeColor, 1, 8));
         btn.setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6));
-        btn.setMinimumHeight(0);
-        btn.setMinHeight(0);
-        btn.setMinimumWidth(0);
-        btn.setMinWidth(0);
+        int minTouch = minTouchTargetDp > 0 ? dp(ctx, minTouchTargetDp) : 0;
+        btn.setMinimumHeight(minTouch);
+        btn.setMinHeight(minTouch);
+        btn.setMinimumWidth(minTouch);
+        btn.setMinWidth(minTouch);
         return btn;
     }
 

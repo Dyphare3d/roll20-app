@@ -8,10 +8,13 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 public class CharacterSheet {
 
@@ -117,12 +120,63 @@ public class CharacterSheet {
         public CompendiumCategory activeCategory = CompendiumCategory.ALL;
         public String searchQuery = "";
         public int levelFilter = -1; // -1 = tous niveaux
+        /** École de magie (texte, insensible à la casse) ; vide = toutes. */
+        public String schoolFilter = "";
+        public boolean concentrationOnly = false;
+        public boolean ritualOnly = false;
+        /** Sorts compatibles avec les classes de la fiche active uniquement. */
+        public boolean classCompatibleOnly = false;
+        public boolean favoritesOnly = false;
+        /** Origines retenues ("LOCAL", "OPEN5E", "IMPORTED", "HOMEBREW") ; vide = toutes. */
+        public final Set<String> originFilters = new LinkedHashSet<>();
         public List<CompendiumEntry> entries = new ArrayList<>(buildDefaultCompendiumEntries());
+
+        /** Filtres seuls (les entrées ne sont pas sérialisées : elles viennent du compendium). */
+        public JSONObject toJson() {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("activeCategory", activeCategory != null ? activeCategory.name() : CompendiumCategory.ALL.name());
+                o.put("searchQuery", searchQuery != null ? searchQuery : "");
+                o.put("levelFilter", levelFilter);
+                o.put("schoolFilter", schoolFilter != null ? schoolFilter : "");
+                o.put("concentrationOnly", concentrationOnly);
+                o.put("ritualOnly", ritualOnly);
+                o.put("classCompatibleOnly", classCompatibleOnly);
+                o.put("favoritesOnly", favoritesOnly);
+                o.put("originFilters", new JSONArray(originFilters));
+            } catch (JSONException ignored) {}
+            return o;
+        }
+
+        public void readJson(JSONObject o) {
+            if (o == null) return;
+            try {
+                activeCategory = CompendiumCategory.valueOf(JsonSafe.str(o, "activeCategory", CompendiumCategory.ALL.name()));
+            } catch (IllegalArgumentException e) {
+                activeCategory = CompendiumCategory.ALL;
+            }
+            searchQuery = o.isNull("searchQuery") ? "" : JsonSafe.str(o, "searchQuery", "");
+            levelFilter = Math.max(-1, Math.min(9, o.optInt("levelFilter", -1)));
+            schoolFilter = o.isNull("schoolFilter") ? "" : JsonSafe.str(o, "schoolFilter", "");
+            concentrationOnly = o.optBoolean("concentrationOnly", false);
+            ritualOnly = o.optBoolean("ritualOnly", false);
+            classCompatibleOnly = o.optBoolean("classCompatibleOnly", false);
+            favoritesOnly = o.optBoolean("favoritesOnly", false);
+            originFilters.clear();
+            JSONArray of = o.optJSONArray("originFilters");
+            if (of != null) {
+                for (int i = 0; i < of.length(); i++) {
+                    String v = of.optString(i, "").trim();
+                    if (!v.isEmpty() && !"null".equals(v)) originFilters.add(v);
+                }
+            }
+        }
 
         public List<CompendiumEntry> getVisibleEntries() {
             String q = searchQuery == null ? "" : searchQuery.trim().toLowerCase(Locale.ROOT);
             List<CompendiumEntry> out = new ArrayList<>();
             for (CompendiumEntry e : entries) {
+                if (e == null || e.name == null) continue;
                 if (activeCategory != null && activeCategory != CompendiumCategory.ALL && e.category != activeCategory) {
                     continue;
                 }
@@ -137,7 +191,7 @@ public class CharacterSheet {
                             || e.details.toLowerCase(Locale.ROOT).contains(q);
                     if (!matches) {
                         for (String tag : e.tags) {
-                            if (tag.toLowerCase(Locale.ROOT).contains(q)) {
+                            if (tag != null && tag.toLowerCase(Locale.ROOT).contains(q)) {
                                 matches = true;
                                 break;
                             }
@@ -155,11 +209,19 @@ public class CharacterSheet {
         public String className;
         public String subclassName;
         public int level;
+        /** Identifiant stable de la sous-classe (voir {@link Dnd5eCompendium#buildSubclassId}) ; "" si aucune. */
+        public String subclassId = "";
+        /** true une fois la sous-classe validée à son palier : modifiable seulement par correction explicite. */
+        public boolean subclassLocked = false;
 
         public ClassLevelEntry(String className, String subclassName, int level) {
             this.className = className;
             this.subclassName = subclassName != null ? subclassName : "";
             this.level = Math.max(1, Math.min(20, level));
+        }
+
+        public boolean hasSubclass() {
+            return subclassName != null && !subclassName.trim().isEmpty();
         }
 
         public String formatDisplay() {
@@ -185,17 +247,45 @@ public class CharacterSheet {
     public static class EquipmentItem {
         public String name;
         public int qty;
+        /** Porté / équipé (compte dans le calcul de CA). */
+        public boolean equipped = false;
+        /** Harmonisé (3 objets maximum, voir {@link InventoryRules#MAX_ATTUNED}). */
+        public boolean attuned = false;
+        /** L'objet exige une harmonisation pour fonctionner. */
+        public boolean requiresAttunement = false;
+        /** Poids unitaire en livres (0 = inconnu). */
+        public double weight = 0;
+        /** Catégorie libre (Arme, Armure, Bouclier, Outil, Consommable…). */
+        public String category = "";
+        /** "", "light", "medium", "heavy" ou "shield" (voir {@link InventoryRules}). */
+        public String armorType = "";
+        /** CA de base de l'armure (bouclier : 2). */
+        public int acBase = 0;
+        /** Bonus magique de CA (+1, +2…) ; pour un objet non-armure, bonus de CA quand il est équipé. */
+        public int acBonus = 0;
 
         public EquipmentItem(String name, int qty) {
             this.name = name;
             this.qty = qty;
         }
+
+        public boolean isArmorOrShield() {
+            return armorType != null && !armorType.isEmpty();
+        }
     }
 
     public static class FeatureItem {
+        public static final String RECHARGE_SHORT = "short";
+        public static final String RECHARGE_LONG = "long";
+
         public String name;
         public String source;
         public String desc;
+        /** Charges (0 = capacité sans charges). */
+        public int usesMax = 0;
+        public int usesCurrent = 0;
+        /** "short" (repos court ou long), "long" (repos long), "" (aucune recharge automatique). */
+        public String recharge = "";
 
         public FeatureItem(String name, String source, String desc) {
             this.name = name;
@@ -204,11 +294,108 @@ public class CharacterSheet {
         }
     }
 
+    /** Ressource de classe / sous-classe (Rage, Ki, Conduit divin…) ou ressource personnalisée. */
+    public static class ResourcePool {
+        public static final String SHORT_REST = "SHORT_REST";
+        public static final String LONG_REST = "LONG_REST";
+        public static final String MANUAL = "MANUAL";
+        public static final String DAWN = "DAWN";
+
+        public String id;
+        public String label;
+        public int current;
+        public int max;
+        /** SHORT_REST (repos court ou long), LONG_REST, DAWN (traité au repos long), MANUAL. */
+        public String resetOn;
+        public String sourceClassOrSubclass;
+        /** true : calculée depuis les classes (max mis à jour à chaque montée de niveau). */
+        public boolean autoManaged;
+
+        public ResourcePool(String id, String label, int max, String resetOn, String source, boolean autoManaged) {
+            this.id = id != null ? id : "res_" + System.currentTimeMillis();
+            this.label = label != null ? label : "";
+            this.max = Math.max(0, max);
+            this.current = this.max;
+            this.resetOn = normalizeReset(resetOn);
+            this.sourceClassOrSubclass = source != null ? source : "";
+            this.autoManaged = autoManaged;
+        }
+
+        public static String normalizeReset(String r) {
+            if (SHORT_REST.equals(r) || LONG_REST.equals(r) || DAWN.equals(r)) return r;
+            return MANUAL;
+        }
+
+        public static String resetLabel(String r) {
+            switch (normalizeReset(r)) {
+                case SHORT_REST: return "repos court";
+                case LONG_REST: return "repos long";
+                case DAWN: return "aube";
+                default: return "manuel";
+            }
+        }
+
+        public void clamp() {
+            max = Math.max(0, max);
+            current = Math.max(0, Math.min(current, max));
+        }
+
+        JSONObject toJson() throws JSONException {
+            return new JSONObject().put("id", id).put("label", label).put("current", current).put("max", max)
+                    .put("resetOn", resetOn).put("source", sourceClassOrSubclass).put("auto", autoManaged);
+        }
+
+        static ResourcePool fromJson(JSONObject o) {
+            if (o == null) return null;
+            String label = o.isNull("label") ? "" : JsonSafe.str(o, "label", "").trim();
+            if (label.isEmpty()) return null;
+            ResourcePool p = new ResourcePool(o.isNull("id") ? null : JsonSafe.str(o, "id", null), label,
+                    o.optInt("max", 0), o.isNull("resetOn") ? MANUAL : JsonSafe.str(o, "resetOn", MANUAL),
+                    o.isNull("source") ? "" : JsonSafe.str(o, "source", ""), o.optBoolean("auto", false));
+            p.current = o.optInt("current", p.max);
+            p.clamp();
+            return p;
+        }
+    }
+
     public static class SpellItem {
         public int level;
         public String name;
         public String school;
         public String notes;
+        /** Sort de sous-classe toujours préparé (ne compte pas dans la limite quotidienne). */
+        public boolean alwaysPrepared = false;
+        /** Origine du sort accordé (ex. « Domaine de la Vie ») ; "" sinon. Sérialisé aussi en « sourceSubclass ». */
+        public String grantedBy = "";
+        /** Préparé aujourd'hui (classes à préparation). Les anciennes fiches sont migrées à true. */
+        public boolean prepared = true;
+        public boolean ritual = false;
+        public boolean concentration = false;
+        /** Composantes explicites « V, S, M » ("" = lues dans les notes). */
+        public String components = "";
+        /** Description de la composante matérielle. */
+        public String materialText = "";
+        /** Coût en PO de la composante matérielle (0 = sans coût). */
+        public int materialCostGp = 0;
+        /** La composante matérielle est consommée par le sort. */
+        public boolean materialConsumed = false;
+        /** Effet aux niveaux supérieurs ("" = lu dans les notes). */
+        public String higherLevels = "";
+
+        /** Rituel : drapeau explicite ou mention dans l'école / les notes. */
+        public boolean isRitual() {
+            return ritual || CompendiumRepository.fold((school != null ? school : "") + " " + (notes != null ? notes : "")).contains("rituel");
+        }
+
+        /** Concentration : drapeau explicite ou mention dans l'école / les notes. */
+        public boolean isConcentration() {
+            return concentration || CompendiumRepository.fold((school != null ? school : "") + " " + (notes != null ? notes : "")).contains("concentration");
+        }
+
+        /** Alias du modèle de données : sous-classe source d'un sort toujours préparé. */
+        public String getSourceSubclass() {
+            return grantedBy != null ? grantedBy : "";
+        }
 
         public SpellItem(int level, String name, String school, String notes) {
             this.level = level;
@@ -265,7 +452,44 @@ public class CharacterSheet {
     public final int[] spellSlotsMax = new int[9];
     public final List<SpellItem> spells = new ArrayList<>();
 
-    public final transient CompendiumBrowserState compendiumState = new CompendiumBrowserState();
+    public final CompendiumBrowserState compendiumState = new CompendiumBrowserState();
+
+    // --- État de partie en direct ---
+    public static final int SESSION_LOG_MAX = 50;
+    /** Sort sur lequel le personnage se concentre ("" = aucune concentration). */
+    public String concentrationSpell = "";
+    /** Clés des conditions actives (voir {@link RulesEngine.Condition}). */
+    public final List<String> conditions = new ArrayList<>();
+    /** Magie de pacte (Occultiste), séparée des emplacements multiclasse ; recharge au repos court. */
+    public int pactSlotsMax = 0;
+    public int pactSlotsUsed = 0;
+    public int pactSlotLevel = 0;
+    /** Historique de session (repos, dégâts, montées de niveau…), le plus récent en premier. */
+    public final List<String> sessionLog = new ArrayList<>();
+    /** Instantané JSON pris avant la dernière montée de niveau ("" = rien à annuler). */
+    public String previousLevelSnapshot = "";
+    /** Instantanés des dernières montées de niveau (le plus récent à la fin), bornés à {@link #LEVEL_SNAPSHOT_MAX}. */
+    public final List<String> levelSnapshotHistory = new ArrayList<>();
+    public static final int LEVEL_SNAPSHOT_MAX = 3;
+    /** Ressources de classe / sous-classe et ressources personnalisées. */
+    public final List<ResourcePool> resources = new ArrayList<>();
+    /** Tracker d'initiative de la rencontre en cours. */
+    public final InitiativeTracker initiativeTracker = new InitiativeTracker();
+    /** Carnet de campagne (notes, PNJ / lieux, quêtes). */
+    public final CampaignNotebook campaign = new CampaignNotebook();
+    /** Types de dégâts (libellés FR, ex. « feu ») : résistances, vulnérabilités, immunités. */
+    public final List<String> resistances = new ArrayList<>();
+    public final List<String> vulnerabilities = new ArrayList<>();
+    public final List<String> immunities = new ArrayList<>();
+    /**
+     * Champs de premier niveau inconnus de cette version (sauvegarde écrite par une version plus
+     * récente, outil externe…) : conservés tels quels et ré-écrits par {@link #toJson()}.
+     */
+    private JSONObject unknownFields = new JSONObject();
+    /** Anciens alias absorbés par la migration : jamais ré-émis. */
+    private static final String[] LEGACY_ALIAS_KEYS = {"tempHp", "concentratingSpellName"};
+    /** Version du format JSON de la fiche (voir {@link #migrateFromJson}). */
+    public static final int SCHEMA_VERSION = 2;
 
     public CharacterSheet(String id) {
         this.id = id;
@@ -283,31 +507,179 @@ public class CharacterSheet {
         coins.put("pp", 0);
     }
 
+    public void addLog(String message) {
+        if (message == null || message.trim().isEmpty()) return;
+        String stamp = new java.text.SimpleDateFormat("dd/MM HH:mm", Locale.FRANCE).format(new java.util.Date());
+        sessionLog.add(0, stamp + " — " + message.trim());
+        while (sessionLog.size() > SESSION_LOG_MAX) sessionLog.remove(sessionLog.size() - 1);
+    }
+
+    /** Nombre total de dés de vie : un par niveau de personnage. */
+    public int getTotalHitDice() {
+        return getTotalLevel();
+    }
+
+    public int getAvailableHitDice() {
+        return Math.max(0, Math.min(getTotalHitDice(), RulesEngine.countHitDice(hitDiceCurrent, getTotalHitDice())));
+    }
+
+    /**
+     * Fin de repos court : recharge des capacités « repos court » et de la magie de pacte.
+     * Les dés de vie sont dépensés séparément (voir {@code SessionDialogs}).
+     * @return nombre de capacités rechargées
+     */
+    public int finishShortRest() {
+        int recharged = 0;
+        for (FeatureItem f : features) {
+            if (f == null || f.usesMax <= 0) continue;
+            if (FeatureItem.RECHARGE_SHORT.equals(f.recharge) && f.usesCurrent < f.usesMax) {
+                f.usesCurrent = f.usesMax;
+                recharged++;
+            }
+        }
+        pactSlotsUsed = 0;
+        recharged += rechargeResources(ResourcePool.SHORT_REST);
+        return recharged;
+    }
+
+    /**
+     * Repos long : PV au maximum, PV temporaires perdus, dés de vie dépensés récupérés (moitié du
+     * total, minimum 1), emplacements (y compris pacte) et charges remis à neuf, jets contre la
+     * mort réinitialisés, concentration terminée.
+     * @return résumé lisible pour le journal de session
+     */
+    public String applyLongRest() {
+        int before = getAvailableHitDice();
+        int after = RulesEngine.hitDiceAfterLongRest(getTotalHitDice(), before);
+        int hpGained = Math.max(0, hpMax - hpCurrent);
+        hpCurrent = hpMax;
+        hpTemp = 0;
+        hitDiceCurrent = String.valueOf(after);
+        Arrays.fill(spellSlotsUsed, 0);
+        pactSlotsUsed = 0;
+        Arrays.fill(deathSuccess, false);
+        Arrays.fill(deathFail, false);
+        int recharged = 0;
+        for (FeatureItem f : features) {
+            if (f == null || f.usesMax <= 0) continue;
+            if (f.recharge != null && !f.recharge.isEmpty() && f.usesCurrent < f.usesMax) {
+                f.usesCurrent = f.usesMax;
+                recharged++;
+            }
+        }
+        recharged += rechargeResources(ResourcePool.SHORT_REST, ResourcePool.LONG_REST, ResourcePool.DAWN);
+        String endedConcentration = concentrationSpell != null && !concentrationSpell.isEmpty()
+                ? ", fin de concentration (" + concentrationSpell + ")" : "";
+        concentrationSpell = "";
+        String summary = "Repos long : +" + hpGained + " PV, dés de vie " + before + " → " + after + "/" + getTotalHitDice()
+                + ", emplacements restaurés, " + recharged + " capacité(s) rechargée(s)" + endedConcentration;
+        addLog(summary);
+        return summary;
+    }
+
+    public boolean hasCondition(String key) {
+        if (key == null) return false;
+        for (String c : conditions) if (key.equalsIgnoreCase(c)) return true;
+        return false;
+    }
+
+    /** Mémorise l'état actuel (sans instantané imbriqué) avant une montée de niveau. */
+    public void captureLevelSnapshot() {
+        JSONObject o = toJson();
+        o.remove("previousLevelSnapshot");
+        o.remove("levelSnapshotHistory");
+        if (levelSnapshotHistory.isEmpty() && previousLevelSnapshot != null && !previousLevelSnapshot.trim().isEmpty()) {
+            levelSnapshotHistory.add(previousLevelSnapshot);
+        }
+        levelSnapshotHistory.add(o.toString());
+        while (levelSnapshotHistory.size() > LEVEL_SNAPSHOT_MAX) levelSnapshotHistory.remove(0);
+        previousLevelSnapshot = o.toString();
+    }
+
+    public boolean hasLevelSnapshot() {
+        return !levelSnapshotHistory.isEmpty()
+                || (previousLevelSnapshot != null && !previousLevelSnapshot.trim().isEmpty());
+    }
+
+    /** Nombre de montées de niveau annulables (au plus {@link #LEVEL_SNAPSHOT_MAX}). */
+    public int getLevelSnapshotCount() {
+        if (!levelSnapshotHistory.isEmpty()) return levelSnapshotHistory.size();
+        return hasLevelSnapshot() ? 1 : 0;
+    }
+
+    /** Fiche telle qu'avant la dernière montée de niveau (même id), ou null si aucun instantané valide. */
+    public CharacterSheet restoreLevelSnapshot() {
+        if (!hasLevelSnapshot()) return null;
+        List<String> history = new ArrayList<>(levelSnapshotHistory);
+        if (history.isEmpty()) history.add(previousLevelSnapshot);
+        String top = history.remove(history.size() - 1);
+        try {
+            CharacterSheet restored = fromJson(new JSONObject(top));
+            restored.id = this.id;
+            restored.levelSnapshotHistory.clear();
+            restored.levelSnapshotHistory.addAll(history);
+            restored.previousLevelSnapshot = history.isEmpty() ? "" : history.get(history.size() - 1);
+            restored.addLog("Montée de niveau annulée (retour au niveau " + restored.getTotalLevel() + ")");
+            return restored;
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
     /**
      * Ajoute un sort, une capacité ou un équipement du compendium à la fiche
      * sans jamais modifier la classe, la sous-classe, le niveau ni les stats.
      */
     public void addCompendiumEntryToSheet(CompendiumEntry entry) {
-        if (entry == null) return;
-        String descText = !entry.details.isEmpty() ? entry.details : entry.summary;
+        if (entry == null || entry.name == null || entry.name.trim().isEmpty()) return;
+        String cleanName = entry.name.trim();
+        String details = entry.details != null ? entry.details.trim() : "";
+        String summary = entry.summary != null ? entry.summary.trim() : "";
+        String subtitle = entry.subtitle != null ? entry.subtitle.trim() : "";
+        String descText = !details.isEmpty() ? details : summary;
+
         if (entry.category == CompendiumCategory.SPELLS) {
-            spells.add(new SpellItem(
-                    Math.max(0, Math.min(9, entry.level)),
-                    entry.name,
-                    entry.subtitle,
-                    descText
-            ));
+            int lvl = Math.max(0, Math.min(9, entry.level));
+            for (SpellItem existing : spells) {
+                if (existing == null) continue;
+                if (existing.level == lvl && cleanName.equalsIgnoreCase(existing.name != null ? existing.name.trim() : null)) {
+                    if (existing.notes == null || existing.notes.trim().isEmpty()) {
+                        existing.notes = descText;
+                    }
+                    return;
+                }
+            }
+            SpellItem added = new SpellItem(lvl, cleanName, subtitle, descText);
+            SpellCasting.Components comp = SpellCasting.parseComponents(descText);
+            if (!comp.isEmpty()) {
+                added.components = comp.code();
+                added.materialText = comp.materialText;
+                added.materialCostGp = comp.costGp;
+                added.materialConsumed = comp.consumed;
+            }
+            spells.add(added);
         } else if (entry.category == CompendiumCategory.FEATURES) {
+            for (FeatureItem existing : features) {
+                if (existing != null && cleanName.equalsIgnoreCase(existing.name != null ? existing.name.trim() : null)) return;
+            }
             features.add(new FeatureItem(
-                    entry.name,
-                    entry.subtitle.isEmpty() ? "Compendium" : entry.subtitle,
+                    cleanName,
+                    subtitle.isEmpty() ? "Compendium" : subtitle,
                     descText
             ));
         } else if (entry.category == CompendiumCategory.EQUIPMENT) {
-            equipment.add(new EquipmentItem(entry.name, 1));
+            for (EquipmentItem existing : equipment) {
+                if (existing != null && cleanName.equalsIgnoreCase(existing.name != null ? existing.name.trim() : null)) {
+                    existing.qty += 1;
+                    return;
+                }
+            }
+            EquipmentItem item = new EquipmentItem(cleanName, 1);
+            item.weight = InventoryRules.detectWeight(descText);
+            InventoryRules.autoFill(item);
+            equipment.add(item);
         }
     }
-
     public static List<CompendiumEntry> buildDefaultCompendiumEntries() {
         List<CompendiumEntry> list = new ArrayList<>();
         list.add(new CompendiumEntry(
@@ -401,6 +773,295 @@ public class CharacterSheet {
         return getClassLevel(targetClassName) > 0;
     }
 
+    // ------------------------------------------------------------------------------------------
+    // Ressources, PV temporaires, préparation des sorts
+    // ------------------------------------------------------------------------------------------
+
+    public ResourcePool findResource(String id) {
+        if (id == null) return null;
+        for (ResourcePool p : resources) if (p != null && id.equals(p.id)) return p;
+        return null;
+    }
+
+    /**
+     * Met les ressources de classe à jour (ajout, nouveau maximum, retrait de celles qui ne
+     * s'appliquent plus). Les ressources personnalisées ne sont jamais touchées.
+     * @return nombre de ressources ajoutées ou modifiées
+     */
+    public int syncClassResources() {
+        List<ResourcePool> templates = Dnd5eCompendium.computeClassResources(this);
+        int changes = 0;
+        Set<String> wanted = new LinkedHashSet<>();
+        for (ResourcePool t : templates) {
+            wanted.add(t.id);
+            ResourcePool existing = findResource(t.id);
+            if (existing == null) {
+                resources.add(t);
+                changes++;
+                continue;
+            }
+            if (!existing.autoManaged) continue;
+            if (existing.max != t.max || !existing.label.equals(t.label) || !existing.resetOn.equals(t.resetOn)) {
+                int spent = Math.max(0, existing.max - existing.current);
+                existing.label = t.label;
+                existing.resetOn = t.resetOn;
+                existing.sourceClassOrSubclass = t.sourceClassOrSubclass;
+                existing.max = t.max;
+                existing.current = Math.max(0, t.max - spent);
+                existing.clamp();
+                changes++;
+            }
+        }
+        for (int i = resources.size() - 1; i >= 0; i--) {
+            ResourcePool p = resources.get(i);
+            if (p != null && p.autoManaged && !wanted.contains(p.id)) {
+                resources.remove(i);
+                changes++;
+            }
+        }
+        return changes;
+    }
+
+    /** Recharge les ressources dont le type de recharge figure dans {@code resets} ; retourne leur nombre. */
+    int rechargeResources(String... resets) {
+        int n = 0;
+        for (ResourcePool p : resources) {
+            if (p == null) continue;
+            for (String r : resets) {
+                if (r.equals(p.resetOn) && p.current < p.max) {
+                    p.current = p.max;
+                    n++;
+                    break;
+                }
+            }
+        }
+        return n;
+    }
+
+    /**
+     * Repos court : dépense un dé de vie dont le jet vaut {@code roll} (+ mod. CON, minimum 1 PV).
+     * @return PV réellement récupérés (≥ 0), ou -1 si aucun dé n'est disponible ou si les PV sont au maximum
+     */
+    // ------------------------------------------------------------------------------------------
+    // Jets contre la mort, soins, perception passive
+    // ------------------------------------------------------------------------------------------
+
+    public int getDeathSuccessCount() {
+        int n = 0;
+        for (boolean b : deathSuccess) if (b) n++;
+        return n;
+    }
+
+    public int getDeathFailureCount() {
+        int n = 0;
+        for (boolean b : deathFail) if (b) n++;
+        return n;
+    }
+
+    public void resetDeathSaves() {
+        Arrays.fill(deathSuccess, false);
+        Arrays.fill(deathFail, false);
+    }
+
+    /** Ajoute {@code n} échecs (plafonné à 3) ; retourne le nombre réellement ajouté. */
+    public int addDeathFailures(int n) {
+        int added = 0;
+        for (int i = 0; i < deathFail.length && added < n; i++) {
+            if (!deathFail[i]) {
+                deathFail[i] = true;
+                added++;
+            }
+        }
+        return added;
+    }
+
+    private void addDeathSuccess() {
+        for (int i = 0; i < deathSuccess.length; i++) {
+            if (!deathSuccess[i]) {
+                deathSuccess[i] = true;
+                return;
+            }
+        }
+    }
+
+    public boolean isStable() {
+        return hpCurrent <= 0 && getDeathSuccessCount() >= 3 && getDeathFailureCount() < 3;
+    }
+
+    public boolean isDead() {
+        return getDeathFailureCount() >= 3;
+    }
+
+    /**
+     * Enregistre un jet contre la mort (d20 naturel) : 1 = deux échecs, 2-9 = échec,
+     * 10-19 = succès, 20 = le personnage reprend 1 PV (jets réinitialisés). 3 succès = stable,
+     * 3 échecs = mort.
+     */
+    public CombatMath.DeathSaveResult recordDeathSave(int d20) {
+        if (hpCurrent > 0) return CombatMath.DeathSaveResult.NOT_DYING;
+        if (isDead()) return CombatMath.DeathSaveResult.DEAD;
+        if (isStable()) return CombatMath.DeathSaveResult.STABILIZED;
+        int r = Math.max(1, Math.min(20, d20));
+        CombatMath.DeathSaveResult res;
+        if (r == 20) {
+            hpCurrent = Math.min(Math.max(1, hpMax), 1);
+            resetDeathSaves();
+            addLog("Jet contre la mort : 20 naturel → 1 PV, conscient");
+            return CombatMath.DeathSaveResult.REVIVED;
+        } else if (r == 1) {
+            addDeathFailures(2);
+            res = CombatMath.DeathSaveResult.DOUBLE_FAILURE;
+        } else if (r >= 10) {
+            addDeathSuccess();
+            res = CombatMath.DeathSaveResult.SUCCESS;
+        } else {
+            addDeathFailures(1);
+            res = CombatMath.DeathSaveResult.FAILURE;
+        }
+        if (isDead()) res = CombatMath.DeathSaveResult.DEAD;
+        else if (isStable()) res = CombatMath.DeathSaveResult.STABILIZED;
+        addLog("Jet contre la mort : " + r + " → " + getDeathSuccessCount() + " succès / " + getDeathFailureCount() + " échec(s)"
+                + (res == CombatMath.DeathSaveResult.DEAD ? " — mort" : res == CombatMath.DeathSaveResult.STABILIZED ? " — stabilisé" : ""));
+        return res;
+    }
+
+    /** Soins : plafonnés aux PV max ; depuis 0 PV, les jets contre la mort sont réinitialisés. @return PV rendus */
+    public int heal(int amount) {
+        int before = hpCurrent;
+        hpCurrent = RulesEngine.applyHealing(hpCurrent, hpMax, amount);
+        if (before <= 0 && hpCurrent > 0) resetDeathSaves();
+        return hpCurrent - before;
+    }
+
+    /** Perception passive = 10 + modificateur de Sagesse + maîtrise / expertise en Perception. */
+    public int getPassivePerception() {
+        return 10 + getAbilityMod(getAbility("wis")) + getSkillRank("perception") * getProficiencyBonus(getTotalLevel());
+    }
+
+    public int spendHitDie(int roll) {
+        int available = getAvailableHitDice();
+        if (available <= 0 || hpCurrent >= hpMax) return -1;
+        int heal = RulesEngine.shortRestHeal(roll, getAbilityMod(getAbility("con")));
+        int before = hpCurrent;
+        hpCurrent = RulesEngine.applyHealing(hpCurrent, hpMax, heal);
+        hitDiceCurrent = String.valueOf(available - 1);
+        return hpCurrent - before;
+    }
+
+    /**
+     * Copie indépendante de la fiche (copie profonde via JSON) : nouvel id, nom « (copie) »,
+     * historique d'annulation vidé, état de compendium propre à la copie.
+     */
+    public CharacterSheet duplicate(String newId) {
+        CharacterSheet copy = fromJson(toJson());
+        copy.id = newId != null && !newId.trim().isEmpty() ? newId.trim() : "char_" + System.currentTimeMillis();
+        copy.name = (name != null ? name : "") + " (copie)";
+        copy.levelSnapshotHistory.clear();
+        copy.previousLevelSnapshot = "";
+        copy.addLog("Copie de « " + name + " »");
+        return copy;
+    }
+
+    /** Renomme la fiche (nom rogné, non vide) ; retourne faux si le nom est invalide ou inchangé. */
+    public boolean rename(String newName) {
+        String n = newName != null ? newName.trim() : "";
+        if (n.isEmpty() || n.equals(name)) return false;
+        addLog("Renommée : « " + name + " » → « " + n + " »");
+        name = n;
+        return true;
+    }
+
+    /** Concentration active ? */
+    public boolean isConcentrating() {
+        return concentrationSpell != null && !concentrationSpell.trim().isEmpty();
+    }
+
+    /** Termine la concentration (journalisée) ; sans effet si aucune n'est active. */
+    public void breakConcentration(String reason) {
+        if (!isConcentrating()) return;
+        addLog("Concentration terminée (" + concentrationSpell + ")"
+                + (reason != null && !reason.trim().isEmpty() ? " : " + reason.trim() : ""));
+        concentrationSpell = "";
+    }
+
+    /**
+     * Résultat d'un JS de Constitution de concentration : maintenue si total ≥ DD et pas d'échec
+     * automatique, sinon perdue. Retourne vrai si la concentration est maintenue.
+     */
+    public boolean resolveConcentrationSave(int total, boolean autoFail, int dc) {
+        if (!isConcentrating()) return false;
+        boolean success = !autoFail && total >= dc;
+        if (success) {
+            addLog("Concentration maintenue (" + concentrationSpell + ") : " + total + " vs DD " + dc);
+        } else {
+            addLog("Concentration perdue (" + concentrationSpell + ") : "
+                    + (autoFail ? "échec automatique" : total + " vs DD " + dc));
+            concentrationSpell = "";
+        }
+        return success;
+    }
+
+    /** PV temporaires : non cumulatifs, on garde la valeur la plus élevée. */
+    public void gainTempHp(int amount) {
+        hpTemp = RulesEngine.gainTempHp(hpTemp, amount);
+    }
+
+    /** Plafond de sorts préparés (classes à préparation), ou -1 si aucune classe ne prépare ses sorts. */
+    public int getPreparedSpellLimit() {
+        return RulesEngine.computePreparedSpellLimit(this);
+    }
+
+    /** Sorts préparés comptant dans la limite quotidienne (hors tours de magie et sorts toujours préparés). */
+    public int countPreparedAgainstLimit() {
+        int n = 0;
+        for (SpellItem s : spells) {
+            if (s != null && s.level > 0 && s.prepared && !s.alwaysPrepared) n++;
+        }
+        return n;
+    }
+
+    /**
+     * Bascule l'état « préparé » d'un sort en respectant le plafond. Sans effet (false) pour un tour
+     * de magie, un sort toujours préparé, une classe sans préparation, ou si le plafond est atteint.
+     */
+    public boolean togglePrepared(SpellItem s) {
+        if (s == null || s.level <= 0 || s.alwaysPrepared) return false;
+        int limit = getPreparedSpellLimit();
+        if (limit < 0) return false;
+        if (!s.prepared && countPreparedAgainstLimit() >= limit) return false;
+        s.prepared = !s.prepared;
+        return true;
+    }
+
+    /**
+     * Repos long : remplace la sélection de sorts préparés (noms, casse ignorée). Les sorts toujours
+     * préparés et les tours de magie ne sont pas concernés. Refusée (false, fiche inchangée) si la
+     * sélection dépasse le plafond.
+     */
+    public boolean applyPreparedSelection(java.util.Collection<String> spellNames) {
+        int limit = getPreparedSpellLimit();
+        if (limit < 0) return false;
+        Set<String> wanted = new java.util.HashSet<>();
+        if (spellNames != null) for (String n : spellNames) if (n != null) wanted.add(TextNormalizer.normalize(n));
+        int count = 0;
+        for (SpellItem s : spells) {
+            if (s != null && s.level > 0 && !s.alwaysPrepared && wanted.contains(TextNormalizer.normalize(s.name))) count++;
+        }
+        if (count > limit) return false;
+        for (SpellItem s : spells) {
+            if (s == null || s.level <= 0 || s.alwaysPrepared) continue;
+            s.prepared = wanted.contains(TextNormalizer.normalize(s.name));
+        }
+        addLog("Sorts préparés : " + count + " / " + limit);
+        return true;
+    }
+
+    /** Sort utilisable aujourd'hui : tour de magie, toujours préparé, préparé, ou classe sans préparation. */
+    public boolean isSpellUsable(SpellItem s) {
+        if (s == null) return false;
+        return s.level <= 0 || s.alwaysPrepared || s.prepared || getPreparedSpellLimit() < 0;
+    }
+
     public void addOrIncrementClassLevel(String className, String subclassName) {
         if (getTotalLevel() >= 20) return;
         if (classLevels.isEmpty() && clazz != null && !clazz.trim().isEmpty()) {
@@ -409,16 +1070,168 @@ public class CharacterSheet {
         for (ClassLevelEntry entry : classLevels) {
             if (entry.className.equalsIgnoreCase(className.trim())) {
                 entry.level += 1;
-                if (subclassName != null && !subclassName.trim().isEmpty()) {
+                if (subclassName != null && !subclassName.trim().isEmpty()
+                        && (!entry.subclassLocked || !entry.hasSubclass())) {
                     entry.subclassName = subclassName.trim();
+                    entry.subclassId = "";
                 }
+                normalizeSubclassState(false);
                 syncSummaryFromClassLevels();
                 return;
             }
         }
         classLevels.add(new ClassLevelEntry(className.trim(), subclassName, 1));
+        normalizeSubclassState(false);
         syncSummaryFromClassLevels();
     }
+
+    // ------------------------------------------------------------------------------------------
+    // Sous-classes : choix, verrouillage, capacités / sorts / maîtrises accordés
+    // ------------------------------------------------------------------------------------------
+
+    /** Ligne de classe (insensible à la casse et aux alias « Cleric » / « Clerc »), ou null. */
+    public ClassLevelEntry getClassEntry(String className) {
+        if (className == null) return null;
+        String wanted = CompendiumRepository.fold(Dnd5eCompendium.canonicalClassName(className));
+        for (ClassLevelEntry e : classLevels) {
+            if (e == null || e.className == null) continue;
+            if (e.className.trim().equalsIgnoreCase(className.trim())
+                    || CompendiumRepository.fold(Dnd5eCompendium.canonicalClassName(e.className)).equals(wanted)) {
+                return e;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Résout l'id des sous-classes connues et, si {@code lockReached}, verrouille toute sous-classe
+     * choisie dont le palier de déblocage est atteint (migration des anciennes sauvegardes).
+     */
+    public void normalizeSubclassState(boolean lockReached) {
+        for (ClassLevelEntry e : classLevels) {
+            if (e == null) continue;
+            if (e.subclassName == null) e.subclassName = "";
+            if (e.subclassId == null) e.subclassId = "";
+            if (e.subclassName.trim().isEmpty()) {
+                e.subclassId = "";
+                e.subclassLocked = false;
+                continue;
+            }
+            Dnd5eCompendium.SubclassDefinition sd = Dnd5eCompendium.getSubclassDef(e.className, e.subclassName);
+            if (e.subclassId.isEmpty()) {
+                e.subclassId = sd != null ? sd.id : Dnd5eCompendium.buildSubclassId(e.className, e.subclassName);
+            }
+            if (lockReached && e.level >= Dnd5eCompendium.getSubclassUnlockLevel(e.className)) {
+                e.subclassLocked = true;
+            }
+        }
+    }
+
+    /**
+     * Choisit (ou corrige avec {@code force}) la sous-classe d'une classe présente sur la fiche.
+     * Une seule sous-classe par classe : la nouvelle remplace l'ancienne. Une sous-classe verrouillée
+     * n'est modifiée qu'avec {@code force = true} (correction explicite).
+     * @return false si la classe est absente ou si la sous-classe est verrouillée sans {@code force}
+     */
+    public boolean chooseSubclass(String className, String subclassName, boolean force) {
+        ClassLevelEntry e = getClassEntry(className);
+        if (e == null) return false;
+        String clean = subclassName != null ? subclassName.trim() : "";
+        if (e.subclassLocked && !force && !clean.equalsIgnoreCase(e.subclassName != null ? e.subclassName.trim() : "")) {
+            return false;
+        }
+        Dnd5eCompendium.SubclassDefinition sd = Dnd5eCompendium.getSubclassDef(e.className, clean);
+        e.subclassName = sd != null ? sd.name : clean;
+        e.subclassId = clean.isEmpty() ? "" : (sd != null ? sd.id : Dnd5eCompendium.buildSubclassId(e.className, clean));
+        e.subclassLocked = !clean.isEmpty() && e.level >= Dnd5eCompendium.getSubclassUnlockLevel(e.className);
+        syncSummaryFromClassLevels();
+        return true;
+    }
+
+    /** Niveau de lanceur multiclasse (complets + demi + tiers ; magie de pacte exclue). */
+    public int getEffectiveCasterLevel() {
+        return RulesEngine.computeCasterLevel(classLevels);
+    }
+
+    public boolean hasFeature(String featureName) {
+        if (featureName == null) return false;
+        for (FeatureItem f : features) {
+            if (f != null && f.name != null && f.name.trim().equalsIgnoreCase(featureName.trim())) return true;
+        }
+        return false;
+    }
+
+    public SpellItem findSpell(String spellName) {
+        if (spellName == null) return null;
+        for (SpellItem s : spells) {
+            if (s != null && s.name != null && s.name.trim().equalsIgnoreCase(spellName.trim())) return s;
+        }
+        return null;
+    }
+
+    /** Ajoute les capacités de sous-classe des niveaux de classe {@code from..to} absentes de la fiche. */
+    public int addSubclassFeatures(ClassLevelEntry entry, int from, int to) {
+        Dnd5eCompendium.SubclassDefinition sd = entry != null
+                ? Dnd5eCompendium.getSubclassDef(entry.className, entry.subclassName) : null;
+        if (sd == null) return 0;
+        int added = 0;
+        for (Dnd5eCompendium.LevelFeature f : sd.getFeaturesBetween(Math.max(1, from), Math.min(20, to))) {
+            if (hasFeature(f.name)) continue;
+            features.add(new FeatureItem(f.name, entry.className + " (" + sd.name + ")", f.desc));
+            added++;
+        }
+        return added;
+    }
+
+    /**
+     * Sorts toujours préparés de la sous-classe jusqu'au niveau de classe de l'entrée (Domaine,
+     * Serment…). Sans doublon : un sort déjà présent est seulement marqué « toujours préparé ».
+     * Les listes étendues (Occultiste) ne sont pas ajoutées d'office.
+     * @return nombre de sorts ajoutés
+     */
+    public int addSubclassBonusSpells(ClassLevelEntry entry) {
+        Dnd5eCompendium.SubclassDefinition sd = entry != null
+                ? Dnd5eCompendium.getSubclassDef(entry.className, entry.subclassName) : null;
+        if (sd == null || !sd.alwaysPreparedBonusSpells) return 0;
+        int added = 0;
+        for (Dnd5eCompendium.BonusSpell b : sd.getBonusSpellsUpTo(entry.level)) {
+            SpellItem existing = findSpell(b.name);
+            if (existing != null) {
+                existing.alwaysPrepared = true;
+                if (existing.grantedBy == null || existing.grantedBy.isEmpty()) existing.grantedBy = sd.name;
+                continue;
+            }
+            SpellItem s = new SpellItem(b.spellLevel, b.name, "", "Toujours préparé (" + sd.name
+                    + ") : ne compte pas dans la limite de sorts préparés ; nécessite un emplacement de niveau " + b.spellLevel + "+.");
+            s.alwaysPrepared = true;
+            s.grantedBy = sd.name;
+            spells.add(s);
+            added++;
+        }
+        return added;
+    }
+
+    /** Ajoute aux maîtrises les seules maîtrises explicitement accordées par la sous-classe. */
+    public boolean addSubclassProficiencies(ClassLevelEntry entry) {
+        Dnd5eCompendium.SubclassDefinition sd = entry != null
+                ? Dnd5eCompendium.getSubclassDef(entry.className, entry.subclassName) : null;
+        if (sd == null) return false;
+        List<String> all = new ArrayList<>();
+        all.addAll(sd.extraArmorProficiencies);
+        all.addAll(sd.extraWeaponProficiencies);
+        all.addAll(sd.extraToolProficiencies);
+        List<String> missing = new ArrayList<>();
+        String current = proficiencies != null ? proficiencies.toLowerCase(Locale.ROOT) : "";
+        for (String p : all) {
+            if (!current.contains(p.toLowerCase(Locale.ROOT))) missing.add(p);
+        }
+        if (missing.isEmpty()) return false;
+        String line = "[" + sd.name + "] " + String.join(", ", missing);
+        proficiencies = (proficiencies == null || proficiencies.trim().isEmpty()) ? line : proficiencies + "\n" + line;
+        return true;
+    }
+
+
 
     public void syncSummaryFromClassLevels() {
         if (classLevels.isEmpty()) return;
@@ -501,6 +1314,8 @@ public class CharacterSheet {
                 clArr.put(new JSONObject()
                         .put("className", cl.className)
                         .put("subclassName", cl.subclassName)
+                        .put("subclassId", cl.subclassId != null ? cl.subclassId : "")
+                        .put("subclassLocked", cl.subclassLocked)
                         .put("level", cl.level));
             }
             obj.put("classLevels", clArr);
@@ -554,7 +1369,16 @@ public class CharacterSheet {
 
             JSONArray eqArr = new JSONArray();
             for (EquipmentItem eq : equipment) {
-                eqArr.put(new JSONObject().put("name", eq.name).put("qty", eq.qty));
+                JSONObject eo = new JSONObject().put("name", eq.name).put("qty", eq.qty);
+                if (eq.equipped) eo.put("equipped", true);
+                if (eq.attuned) eo.put("attuned", true);
+                if (eq.requiresAttunement) eo.put("requiresAttunement", true);
+                if (eq.weight > 0) eo.put("weight", eq.weight);
+                if (eq.category != null && !eq.category.isEmpty()) eo.put("category", eq.category);
+                if (eq.armorType != null && !eq.armorType.isEmpty()) eo.put("armorType", eq.armorType);
+                if (eq.acBase != 0) eo.put("acBase", eq.acBase);
+                if (eq.acBonus != 0) eo.put("acBonus", eq.acBonus);
+                eqArr.put(eo);
             }
             obj.put("equipment", eqArr);
 
@@ -565,7 +1389,9 @@ public class CharacterSheet {
 
             JSONArray featArr = new JSONArray();
             for (FeatureItem f : features) {
-                featArr.put(new JSONObject().put("name", f.name).put("source", f.source).put("desc", f.desc));
+                featArr.put(new JSONObject().put("name", f.name).put("source", f.source).put("desc", f.desc)
+                        .put("usesMax", f.usesMax).put("usesCurrent", f.usesCurrent)
+                        .put("recharge", f.recharge != null ? f.recharge : ""));
             }
             obj.put("features", featArr);
 
@@ -589,18 +1415,118 @@ public class CharacterSheet {
                         .put("level", sp.level)
                         .put("name", sp.name)
                         .put("school", sp.school)
-                        .put("notes", sp.notes));
+                        .put("notes", sp.notes)
+                        .put("alwaysPrepared", sp.alwaysPrepared)
+                        .put("grantedBy", sp.grantedBy != null ? sp.grantedBy : "")
+                        .put("sourceSubclass", sp.grantedBy != null ? sp.grantedBy : "")
+                        .put("prepared", sp.prepared)
+                        .put("ritual", sp.ritual)
+                        .put("concentration", sp.concentration)
+                        .put("components", sp.components != null ? sp.components : "")
+                        .put("materialText", sp.materialText != null ? sp.materialText : "")
+                        .put("materialCostGp", sp.materialCostGp)
+                        .put("materialConsumed", sp.materialConsumed)
+                        .put("higherLevels", sp.higherLevels != null ? sp.higherLevels : ""));
             }
             obj.put("spells", spArr);
+
+            obj.put("concentrationSpell", concentrationSpell != null ? concentrationSpell : "");
+            obj.put("conditions", new JSONArray(conditions));
+            obj.put("pactSlots", new JSONObject()
+                    .put("max", pactSlotsMax).put("used", pactSlotsUsed).put("level", pactSlotLevel));
+            obj.put("sessionLog", new JSONArray(sessionLog));
+            obj.put("previousLevelSnapshot", previousLevelSnapshot != null ? previousLevelSnapshot : "");
+            obj.put("levelSnapshotHistory", new JSONArray(levelSnapshotHistory));
+            JSONArray resArr = new JSONArray();
+            for (ResourcePool p : resources) if (p != null) resArr.put(p.toJson());
+            obj.put("resources", resArr);
+            obj.put("schemaVersion", SCHEMA_VERSION);
+            obj.put("compendiumState", compendiumState.toJson());
+            obj.put("initiativeTracker", initiativeTracker.toJson());
+            obj.put("campaign", campaign.toJson());
+            obj.put("resistances", new JSONArray(resistances));
+            obj.put("vulnerabilities", new JSONArray(vulnerabilities));
+            obj.put("immunities", new JSONArray(immunities));
+            if (unknownFields.length() > 0) {
+                Iterator<String> it = unknownFields.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    if (!obj.has(k)) obj.put(k, unknownFields.get(k));
+                }
+            }
         } catch (JSONException ignored) {}
         return obj;
     }
 
-    public static CharacterSheet fromJson(JSONObject obj) {
-        CharacterSheet c = new CharacterSheet(obj.optString("id", "char_" + System.currentTimeMillis()));
-        c.name = obj.optString("name", c.name);
-        c.clazz = obj.optString("clazz", c.clazz);
-        c.subclass = obj.optString("subclass", c.subclass);
+    /** Champs inconnus conservés (copie). */
+    public JSONObject getUnknownFields() {
+        try {
+            return new JSONObject(unknownFields.toString());
+        } catch (JSONException e) {
+            return new JSONObject();
+        }
+    }
+
+    /**
+     * Migration centralisée des sauvegardes (v1 sans « schemaVersion » -> v{@value #SCHEMA_VERSION}).
+     * Retourne une copie complétée : aucun champ existant n'est écrasé.
+     * <ul>
+     *   <li>classLevels : subclassId "" / subclassLocked (résolus ensuite par normalizeSubclassState) ;</li>
+     *   <li>pactSlots, hpTemp (alias « tempHp »), concentrationSpell (alias « concentratingSpellName ») ;</li>
+     *   <li>compendiumState, resources, levelSnapshotHistory ;</li>
+     *   <li>sorts : prepared = true (tout restait utilisable en v1), sourceSubclass <-> grantedBy.</li>
+     * </ul>
+     */
+    public static JSONObject migrateFromJson(JSONObject raw) {
+        JSONObject o;
+        try {
+            o = raw != null ? new JSONObject(raw.toString()) : new JSONObject();
+        } catch (JSONException e) {
+            o = new JSONObject();
+        }
+        try {
+            int version = o.optInt("schemaVersion", 1);
+            if (!o.has("hpTemp") || o.isNull("hpTemp")) o.put("hpTemp", Math.max(0, o.optInt("tempHp", 0)));
+            if (!o.has("concentrationSpell") || o.isNull("concentrationSpell")) {
+                o.put("concentrationSpell", o.isNull("concentratingSpellName") ? "" : JsonSafe.str(o, "concentratingSpellName", ""));
+            }
+            if (o.optJSONObject("pactSlots") == null) {
+                o.put("pactSlots", new JSONObject().put("max", 0).put("used", 0).put("level", 0));
+            }
+            if (o.optJSONObject("compendiumState") == null) o.put("compendiumState", new JSONObject());
+            if (o.optJSONArray("resources") == null) o.put("resources", new JSONArray());
+            JSONArray cls = o.optJSONArray("classLevels");
+            if (cls != null) {
+                for (int i = 0; i < cls.length(); i++) {
+                    JSONObject e = cls.optJSONObject(i);
+                    if (e == null) continue;
+                    if (!e.has("subclassId") || e.isNull("subclassId")) e.put("subclassId", "");
+                    // Absent en v1 : sera verrouillée par normalizeSubclassState si le palier est atteint.
+                    if (!e.has("subclassLocked")) e.put("subclassLocked", false);
+                }
+            }
+            JSONArray sps = o.optJSONArray("spells");
+            if (sps != null) {
+                for (int i = 0; i < sps.length(); i++) {
+                    JSONObject s = sps.optJSONObject(i);
+                    if (s == null) continue;
+                    if (!s.has("prepared")) s.put("prepared", true);
+                    String src = s.isNull("sourceSubclass") ? "" : JsonSafe.str(s, "sourceSubclass", "");
+                    String granted = s.isNull("grantedBy") ? "" : JsonSafe.str(s, "grantedBy", "");
+                    if (granted.isEmpty() && !src.isEmpty()) s.put("grantedBy", src);
+                }
+            }
+            if (version < SCHEMA_VERSION) o.put("schemaVersion", SCHEMA_VERSION);
+        } catch (JSONException ignored) {}
+        return o;
+    }
+
+    public static CharacterSheet fromJson(JSONObject rawObj) {
+        JSONObject obj = migrateFromJson(rawObj);
+        CharacterSheet c = new CharacterSheet(JsonSafe.str(obj, "id", "char_" + System.currentTimeMillis()));
+        c.name = JsonSafe.str(obj, "name", c.name);
+        c.clazz = JsonSafe.str(obj, "clazz", c.clazz);
+        c.subclass = JsonSafe.str(obj, "subclass", c.subclass);
         c.level = obj.optInt("level", 1);
 
         JSONArray clArr = obj.optJSONArray("classLevels");
@@ -608,23 +1534,34 @@ public class CharacterSheet {
             for (int i = 0; i < clArr.length(); i++) {
                 JSONObject co = clArr.optJSONObject(i);
                 if (co != null) {
-                    c.classLevels.add(new ClassLevelEntry(
-                            co.optString("className", "Classe"),
-                            co.optString("subclassName", ""),
+                    ClassLevelEntry cle = new ClassLevelEntry(
+                            co.isNull("className") ? "Classe" : JsonSafe.str(co, "className", "Classe"),
+                            co.isNull("subclassName") ? "" : JsonSafe.str(co, "subclassName", ""),
                             co.optInt("level", 1)
-                    ));
+                    );
+                    // Anciennes sauvegardes : clés absentes -> résolues par normalizeSubclassState.
+                    cle.subclassId = co.isNull("subclassId") ? "" : JsonSafe.str(co, "subclassId", "");
+                    cle.subclassLocked = co.optBoolean("subclassLocked", false);
+                    c.classLevels.add(cle);
                 }
             }
+            String savedSubclass = c.subclass;
             c.syncSummaryFromClassLevels();
+            // Classe unique sans sous-classe dans l'entrée : on garde le libellé enregistré
+            // (affichage uniquement) au lieu de l'effacer — aller-retour JSON sans perte.
+            if (c.classLevels.size() == 1 && !c.classLevels.get(0).hasSubclass()
+                    && savedSubclass != null && !savedSubclass.trim().isEmpty()) {
+                c.subclass = savedSubclass;
+            }
         } else if (c.clazz != null && !c.clazz.trim().isEmpty()) {
             c.classLevels.add(new ClassLevelEntry(c.clazz.trim(), c.subclass, c.level));
         }
 
-        c.background = obj.optString("background", "");
-        c.playerName = obj.optString("playerName", "");
-        c.race = obj.optString("race", "");
-        c.alignment = obj.optString("alignment", "");
-        c.xp = obj.optString("xp", "0");
+        c.background = JsonSafe.str(obj, "background", "");
+        c.playerName = JsonSafe.str(obj, "playerName", "");
+        c.race = JsonSafe.str(obj, "race", "");
+        c.alignment = JsonSafe.str(obj, "alignment", "");
+        c.xp = JsonSafe.str(obj, "xp", "0");
         c.inspiration = obj.optBoolean("inspiration", false);
 
         JSONObject ab = obj.optJSONObject("abilities");
@@ -640,14 +1577,14 @@ public class CharacterSheet {
             for (String[] m : SKILLS_META) c.skillProfs.put(m[0], sk.optInt(m[0], 0));
         }
 
-        c.proficiencies = obj.optString("proficiencies", "");
+        c.proficiencies = JsonSafe.str(obj, "proficiencies", "");
         c.ac = obj.optInt("ac", 10);
-        c.speed = obj.optString("speed", "9 m");
+        c.speed = JsonSafe.str(obj, "speed", "9 m");
         c.hpMax = obj.optInt("hpMax", 10);
         c.hpCurrent = obj.optInt("hpCurrent", 10);
         c.hpTemp = obj.optInt("hpTemp", 0);
-        c.hitDiceTotal = obj.optString("hitDiceTotal", "1d8");
-        c.hitDiceCurrent = obj.optString("hitDiceCurrent", "1");
+        c.hitDiceTotal = JsonSafe.str(obj, "hitDiceTotal", "1d8");
+        c.hitDiceCurrent = JsonSafe.str(obj, "hitDiceCurrent", "1");
 
         JSONArray ds = obj.optJSONArray("deathSuccess");
         JSONArray df = obj.optJSONArray("deathFail");
@@ -660,7 +1597,7 @@ public class CharacterSheet {
         if (atks != null) {
             for (int i = 0; i < atks.length(); i++) {
                 JSONObject a = atks.optJSONObject(i);
-                if (a != null) c.attacks.add(new AttackItem(a.optString("name"), a.optString("bonus"), a.optString("damage")));
+                if (a != null) c.attacks.add(new AttackItem(JsonSafe.str(a, "name"), JsonSafe.str(a, "bonus"), JsonSafe.str(a, "damage")));
             }
         }
 
@@ -673,27 +1610,44 @@ public class CharacterSheet {
         if (eqs != null) {
             for (int i = 0; i < eqs.length(); i++) {
                 JSONObject e = eqs.optJSONObject(i);
-                if (e != null) c.equipment.add(new EquipmentItem(e.optString("name"), e.optInt("qty", 1)));
+                if (e == null) continue;
+                EquipmentItem it = new EquipmentItem(JsonSafe.str(e, "name"), e.optInt("qty", 1));
+                it.equipped = e.optBoolean("equipped", false);
+                it.attuned = e.optBoolean("attuned", false);
+                it.requiresAttunement = e.optBoolean("requiresAttunement", false);
+                it.weight = Math.max(0, e.optDouble("weight", 0));
+                if (Double.isNaN(it.weight) || Double.isInfinite(it.weight)) it.weight = 0;
+                it.category = e.isNull("category") ? "" : JsonSafe.str(e, "category", "");
+                it.armorType = e.isNull("armorType") ? "" : JsonSafe.str(e, "armorType", "");
+                it.acBase = e.optInt("acBase", 0);
+                it.acBonus = e.optInt("acBonus", 0);
+                c.equipment.add(it);
             }
         }
 
-        c.traits = obj.optString("traits", "");
-        c.ideals = obj.optString("ideals", "");
-        c.bonds = obj.optString("bonds", "");
-        c.flaws = obj.optString("flaws", "");
+        c.traits = JsonSafe.str(obj, "traits", "");
+        c.ideals = JsonSafe.str(obj, "ideals", "");
+        c.bonds = JsonSafe.str(obj, "bonds", "");
+        c.flaws = JsonSafe.str(obj, "flaws", "");
 
         JSONArray feats = obj.optJSONArray("features");
         if (feats != null) {
             for (int i = 0; i < feats.length(); i++) {
                 JSONObject f = feats.optJSONObject(i);
-                if (f != null) c.features.add(new FeatureItem(f.optString("name"), f.optString("source"), f.optString("desc")));
+                if (f == null) continue;
+                FeatureItem fi = new FeatureItem(JsonSafe.str(f, "name"), JsonSafe.str(f, "source"), JsonSafe.str(f, "desc"));
+                fi.usesMax = Math.max(0, f.optInt("usesMax", 0));
+                fi.usesCurrent = Math.max(0, Math.min(fi.usesMax, f.optInt("usesCurrent", fi.usesMax)));
+                String rc = JsonSafe.str(f, "recharge", "");
+                fi.recharge = FeatureItem.RECHARGE_SHORT.equals(rc) || FeatureItem.RECHARGE_LONG.equals(rc) ? rc : "";
+                c.features.add(fi);
             }
         }
 
-        c.appearance = obj.optString("appearance", "");
-        c.backstory = obj.optString("backstory", "");
-        c.spellcastingClass = obj.optString("spellcastingClass", "");
-        c.spellAbility = obj.optString("spellAbility", "none");
+        c.appearance = JsonSafe.str(obj, "appearance", "");
+        c.backstory = JsonSafe.str(obj, "backstory", "");
+        c.spellcastingClass = JsonSafe.str(obj, "spellcastingClass", "");
+        c.spellAbility = JsonSafe.str(obj, "spellAbility", "none");
 
         JSONArray su = obj.optJSONArray("spellSlotsUsed");
         JSONArray sm = obj.optJSONArray("spellSlotsMax");
@@ -706,10 +1660,113 @@ public class CharacterSheet {
         if (sps != null) {
             for (int i = 0; i < sps.length(); i++) {
                 JSONObject s = sps.optJSONObject(i);
-                if (s != null) c.spells.add(new SpellItem(s.optInt("level", 0), s.optString("name"), s.optString("school"), s.optString("notes")));
+                if (s != null) {
+                    SpellItem si = new SpellItem(s.optInt("level", 0), JsonSafe.str(s, "name"), JsonSafe.str(s, "school"), JsonSafe.str(s, "notes"));
+                    si.alwaysPrepared = s.optBoolean("alwaysPrepared", false);
+                    si.grantedBy = s.isNull("grantedBy") ? "" : JsonSafe.str(s, "grantedBy", "");
+                    si.prepared = s.optBoolean("prepared", true);
+                    si.ritual = s.optBoolean("ritual", false);
+                    si.concentration = s.optBoolean("concentration", false);
+                    si.components = s.isNull("components") ? "" : JsonSafe.str(s, "components", "");
+                    si.materialText = s.isNull("materialText") ? "" : JsonSafe.str(s, "materialText", "");
+                    si.materialCostGp = Math.max(0, s.optInt("materialCostGp", 0));
+                    si.materialConsumed = s.optBoolean("materialConsumed", false);
+                    si.higherLevels = s.isNull("higherLevels") ? "" : JsonSafe.str(s, "higherLevels", "");
+                    c.spells.add(si);
+                }
             }
         }
+
+        c.concentrationSpell = obj.isNull("concentrationSpell") ? "" : JsonSafe.str(obj, "concentrationSpell", "");
+        JSONArray conds = obj.optJSONArray("conditions");
+        if (conds != null) {
+            for (int i = 0; i < conds.length(); i++) {
+                String k = conds.isNull(i) ? "" : conds.optString(i, "").trim();
+                if (!k.isEmpty() && !c.hasCondition(k)) c.conditions.add(k);
+            }
+        }
+        JSONObject pact = obj.optJSONObject("pactSlots");
+        if (pact != null) {
+            c.pactSlotsMax = Math.max(0, pact.optInt("max", 0));
+            c.pactSlotsUsed = Math.max(0, Math.min(c.pactSlotsMax, pact.optInt("used", 0)));
+            c.pactSlotLevel = Math.max(0, Math.min(5, pact.optInt("level", 0)));
+        }
+        JSONArray log = obj.optJSONArray("sessionLog");
+        if (log != null) {
+            for (int i = 0; i < log.length() && c.sessionLog.size() < SESSION_LOG_MAX; i++) {
+                String l = log.isNull(i) ? "" : log.optString(i, "");
+                if (!l.trim().isEmpty()) c.sessionLog.add(l);
+            }
+        }
+        c.previousLevelSnapshot = obj.isNull("previousLevelSnapshot") ? "" : JsonSafe.str(obj, "previousLevelSnapshot", "");
+        JSONArray snaps = obj.optJSONArray("levelSnapshotHistory");
+        if (snaps != null) {
+            for (int i = 0; i < snaps.length(); i++) {
+                String snap = snaps.isNull(i) ? "" : snaps.optString(i, "");
+                if (!snap.trim().isEmpty()) c.levelSnapshotHistory.add(snap);
+            }
+            while (c.levelSnapshotHistory.size() > LEVEL_SNAPSHOT_MAX) c.levelSnapshotHistory.remove(0);
+        }
+        if (c.levelSnapshotHistory.isEmpty() && !c.previousLevelSnapshot.trim().isEmpty()) {
+            c.levelSnapshotHistory.add(c.previousLevelSnapshot);
+        }
+        JSONArray resArr = obj.optJSONArray("resources");
+        if (resArr != null) {
+            for (int i = 0; i < resArr.length(); i++) {
+                ResourcePool p = ResourcePool.fromJson(resArr.optJSONObject(i));
+                if (p != null && c.findResource(p.id) == null) c.resources.add(p);
+            }
+        }
+        c.compendiumState.readJson(obj.optJSONObject("compendiumState"));
+        c.initiativeTracker.readJson(obj.optJSONObject("initiativeTracker"));
+        c.campaign.readJson(obj.optJSONObject("campaign"));
+        readStringList(obj.optJSONArray("resistances"), c.resistances);
+        readStringList(obj.optJSONArray("vulnerabilities"), c.vulnerabilities);
+        readStringList(obj.optJSONArray("immunities"), c.immunities);
+        c.normalizeSubclassState(true);
+        c.captureUnknownFields(obj);
         return c;
+    }
+
+    private static void readStringList(JSONArray arr, List<String> out) {
+        if (arr == null) return;
+        for (int i = 0; i < arr.length(); i++) {
+            if (arr.isNull(i)) continue;
+            String v = arr.optString(i, "").trim();
+            if (!v.isEmpty() && !out.contains(v)) out.add(v);
+        }
+    }
+
+    /** Clés écrites par {@link #toJson()} (calculées une fois, sur une fiche vierge). */
+    private static volatile Set<String> knownJsonKeys;
+
+    private static Set<String> knownJsonKeys() {
+        Set<String> k = knownJsonKeys;
+        if (k == null) {
+            Set<String> s = new java.util.HashSet<>();
+            Iterator<String> it = new CharacterSheet("__keys__").toJson().keys();
+            while (it.hasNext()) s.add(it.next());
+            k = Collections.unmodifiableSet(s);
+            knownJsonKeys = k;
+        }
+        return k;
+    }
+
+    private void captureUnknownFields(JSONObject source) {
+        Set<String> known = knownJsonKeys();
+        JSONObject extras = new JSONObject();
+        Iterator<String> it = source.keys();
+        while (it.hasNext()) {
+            String k = it.next();
+            if (known.contains(k)) continue;
+            boolean legacy = false;
+            for (String a : LEGACY_ALIAS_KEYS) if (a.equals(k)) { legacy = true; break; }
+            if (legacy) continue;
+            try {
+                extras.put(k, source.get(k));
+            } catch (JSONException ignored) {}
+        }
+        unknownFields = extras;
     }
 
     /** Réimporté depuis Esy Allah Lekalbar_2.pdf */
@@ -815,6 +1872,7 @@ public class CharacterSheet {
         c.spells.add(new SpellItem(1, "Graisse", "Conjuration", "1 action • 18 m • Carré 3 m • JDS Dex ou à terre"));
         c.spells.add(new SpellItem(1, "False Life", "Nécromancie", "1 action • Perso • 1d4+4 PV temporaires (1 h)"));
         c.spells.add(new SpellItem(1, "Inflict Wounds", "Nécromancie", "1 action • Contact • Attaque sort • 3d10 nécrotique"));
+        c.normalizeSubclassState(true);
         return c;
     }
 
@@ -893,6 +1951,7 @@ public class CharacterSheet {
         c.appearance = "Posture imposante et voûtée vers l'avant, épaules larges, torse nu cicatrisé, bandages de combat aux mains/poignets.";
         c.spellcastingClass = "";
         c.spellAbility = "none";
+        c.normalizeSubclassState(true);
         return c;
     }
 
@@ -1018,6 +2077,7 @@ public class CharacterSheet {
         c.spells.add(new SpellItem(2, "Silence", "Illusion", "1 action • 120 ft • VS • Concentration • Sphère 20 ft (10 min)"));
         c.spells.add(new SpellItem(2, "Hold Person", "Enchantement", "1 action • 60 ft • VSM • Concentration • JDS Sag • Paralysé"));
         c.spells.add(new SpellItem(2, "Prayer of Healing", "Évocation", "10 min • 30 ft • V • 2d8 + mod. soins jusqu'à 6 créatures"));
+        c.normalizeSubclassState(true);
         return c;
     }
 }
