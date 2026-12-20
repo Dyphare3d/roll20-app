@@ -1,0 +1,409 @@
+package com.roll20app.vttvault;
+
+import static androidx.test.espresso.Espresso.onView;
+import static androidx.test.espresso.Espresso.pressBack;
+import static androidx.test.espresso.action.ViewActions.click;
+import static androidx.test.espresso.action.ViewActions.closeSoftKeyboard;
+import static androidx.test.espresso.action.ViewActions.replaceText;
+import static androidx.test.espresso.action.ViewActions.scrollTo;
+import static androidx.test.espresso.assertion.ViewAssertions.doesNotExist;
+import static androidx.test.espresso.assertion.ViewAssertions.matches;
+import static androidx.test.espresso.matcher.RootMatchers.isDialog;
+import static androidx.test.espresso.matcher.ViewMatchers.isDisplayed;
+import static androidx.test.espresso.matcher.ViewMatchers.withContentDescription;
+import static androidx.test.espresso.matcher.ViewMatchers.withHint;
+import static androidx.test.espresso.matcher.ViewMatchers.withText;
+import static androidx.test.espresso.Espresso.onData;
+import static androidx.test.espresso.matcher.RootMatchers.isPlatformPopup;
+import static org.hamcrest.Matchers.allOf;
+import static org.hamcrest.Matchers.instanceOf;
+import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.startsWith;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+
+import androidx.test.core.app.ActivityScenario;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+/** Parcours UI principaux sur appareil : onglets, compendium, lanceur de dés, montée de niveau. */
+@RunWith(AndroidJUnit4.class)
+public class MainFlowsInstrumentedTest {
+
+    private ActivityScenario<MainActivity> scenario;
+
+    @Before
+    public void launch() {
+        scenario = ActivityScenario.launch(MainActivity.class);
+    }
+
+    @After
+    public void close() {
+        if (scenario != null) scenario.close();
+    }
+
+    private static int countVisibleTextContaining(View v, String needle) {
+        if (v == null || v.getVisibility() != View.VISIBLE) return 0;
+        int n = 0;
+        if (v instanceof TextView) {
+            CharSequence t = ((TextView) v).getText();
+            if (t != null && t.toString().toLowerCase().contains(needle)) n++;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) n += countVisibleTextContaining(g.getChildAt(i), needle);
+        }
+        return n;
+    }
+
+    @Test
+    public void compendium_searchFiltersEntries() {
+        onView(withText("📖\nCompendium")).perform(click());
+        onView(withHint("Rechercher (sort, classe, race, objet...)"))
+                .check(matches(isDisplayed()))
+                .perform(replaceText("boule de feu"), closeSoftKeyboard());
+        SystemClock.sleep(1500);
+        AtomicInteger matches = new AtomicInteger();
+        AtomicInteger noise = new AtomicInteger();
+        scenario.onActivity(a -> {
+            View root = a.getWindow().getDecorView();
+            matches.set(countVisibleTextContaining(root, "boule de feu"));
+            noise.set(countVisibleTextContaining(root, "projectile magique"));
+        });
+        assertTrue("au moins une carte « Boule de feu » attendue", matches.get() > 1);
+        assertEquals("les autres sorts doivent être filtrés", 0, noise.get());
+    }
+
+    @Test
+    public void diceTray_opensAndCloses() {
+        onView(withText("🎲\nDés")).perform(click());
+        onView(withText("🎲 LANCEUR DE DÉS")).inRoot(isDialog()).check(matches(isDisplayed()));
+        pressBack();
+        onView(withText("🎲 LANCEUR DE DÉS")).check(doesNotExist());
+    }
+
+    @Test
+    public void levelUp_previewThenConfirmAppliesAndAllowsUndo() {
+        AtomicReference<CharacterSheet> sheetRef = new AtomicReference<>();
+        AtomicInteger levelBefore = new AtomicInteger();
+        scenario.onActivity(a -> {
+            CharacterSheet sheet = CharacterSheet.createEsyPreset();
+            sheetRef.set(sheet);
+            levelBefore.set(sheet.getTotalLevel());
+            // XP exacte du niveau suivant (sinon le dialogue refuse la montée, comportement voulu).
+            sheet.xp = String.valueOf(CharacterSheet.XP_TABLE[sheet.getTotalLevel() + 1]);
+            new LevelUpDialog(a, sheet, null, null).show();
+        });
+        onView(withText(startsWith("Valider (Total"))).inRoot(isDialog()).perform(scrollTo(), click());
+        onView(withText("Récapitulatif avant validation")).inRoot(isDialog()).check(matches(isDisplayed()));
+        onView(withText("Confirmer")).inRoot(isDialog()).perform(click());
+
+        CharacterSheet sheet = sheetRef.get();
+        assertEquals(levelBefore.get() + 1, sheet.getTotalLevel());
+        assertTrue("instantané attendu pour l'annulation", sheet.hasLevelSnapshot());
+        CharacterSheet restored = sheet.restoreLevelSnapshot();
+        assertEquals(levelBefore.get(), restored.getTotalLevel());
+    }
+
+    @Test
+    public void levelUp_subclassIsMandatoryAtTierThenLocked() {
+        AtomicReference<CharacterSheet> sheetRef = new AtomicReference<>();
+        scenario.onActivity(a -> {
+            CharacterSheet sheet = new CharacterSheet("char_wiz_test");
+            sheet.name = "Test Magicien";
+            sheet.classLevels.add(new CharacterSheet.ClassLevelEntry("Magicien", "", 1));
+            sheet.syncSummaryFromClassLevels();
+            sheet.xp = String.valueOf(CharacterSheet.XP_TABLE[2]);
+            sheetRef.set(sheet);
+            new LevelUpDialog(a, sheet, null, null).show();
+        });
+        // Palier 2 du Magicien sans sous-classe : la validation est refusée.
+        onView(withText(startsWith("Valider (Total"))).inRoot(isDialog()).perform(scrollTo(), click());
+        onView(withText("Récapitulatif avant validation")).check(doesNotExist());
+        assertEquals(1, sheetRef.get().getTotalLevel());
+
+        onView(withText("— Choisir une sous-classe —")).inRoot(isDialog()).perform(scrollTo(), click());
+        onData(allOf(is(instanceOf(String.class)), startsWith("École d'Évocation"))).inRoot(isPlatformPopup()).perform(click());
+        onView(withText(startsWith("Valider (Total"))).inRoot(isDialog()).perform(scrollTo(), click());
+        onView(withText("Confirmer")).inRoot(isDialog()).perform(click());
+
+        CharacterSheet.ClassLevelEntry e = sheetRef.get().getClassEntry("Magicien");
+        assertNotNull(e);
+        assertEquals(2, e.level);
+        assertEquals("École d'Évocation", e.subclassName);
+        assertTrue("sous-classe verrouillée au palier", e.subclassLocked);
+        assertTrue(sheetRef.get().hasFeature("Sculpter les sorts"));
+        assertFalse(sheetRef.get().chooseSubclass("Magicien", "École d'Abjuration", false));
+    }
+
+    private static android.widget.Button findVisibleButton(View v, String text) {
+        if (v == null || v.getVisibility() != View.VISIBLE) return null;
+        if (v instanceof android.widget.Button && text.contentEquals(((android.widget.Button) v).getText())
+                && v.isShown()) {
+            return (android.widget.Button) v;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                android.widget.Button b = findVisibleButton(g.getChildAt(i), text);
+                if (b != null) return b;
+            }
+        }
+        return null;
+    }
+
+    private static CharacterSheet currentSheet(MainActivity a) throws Exception {
+        java.lang.reflect.Field f = MainActivity.class.getDeclaredField("currentCharacter");
+        f.setAccessible(true);
+        return (CharacterSheet) f.get(a);
+    }
+
+    @Test
+    public void compendium_addSpellToSheet() throws Exception {
+        onView(withText("📖\nCompendium")).perform(click());
+        onView(withHint("Rechercher (sort, classe, race, objet...)"))
+                .perform(replaceText("boule de feu"), closeSoftKeyboard());
+        SystemClock.sleep(1500);
+
+        AtomicReference<String> spellsBefore = new AtomicReference<>();
+        AtomicInteger countBefore = new AtomicInteger();
+        AtomicReference<Boolean> clicked = new AtomicReference<>(false);
+        scenario.onActivity(a -> {
+            try {
+                CharacterSheet s = currentSheet(a);
+                assertNotNull("une fiche doit être chargée", s);
+                spellsBefore.set(s.toJson().optJSONArray("spells").toString());
+                countBefore.set(s.spells.size());
+                android.widget.Button add = findVisibleButton(a.getWindow().getDecorView(), "+ Ajouter à ma fiche");
+                if (add != null) clicked.set(add.performClick());
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        });
+        assertTrue("bouton « + Ajouter à ma fiche » attendu sur une carte de sort", clicked.get());
+
+        AtomicInteger countAfter = new AtomicInteger();
+        AtomicReference<Boolean> found = new AtomicReference<>(false);
+        try {
+            scenario.onActivity(a -> {
+                try {
+                    CharacterSheet s = currentSheet(a);
+                    countAfter.set(s.spells.size());
+                    for (CharacterSheet.SpellItem sp : s.spells) {
+                        if (sp != null && sp.level == 3 && sp.name != null
+                                && (sp.name.toLowerCase().contains("boule de feu") || sp.name.toLowerCase().contains("fireball"))) {
+                            found.set(true);
+                        }
+                    }
+                } catch (Exception e) {
+                    throw new AssertionError(e);
+                }
+            });
+            assertTrue("le sort de niveau 3 doit figurer sur la fiche", found.get());
+            assertTrue(countAfter.get() >= countBefore.get());
+        } finally {
+            // Restaure exactement la liste de sorts d'origine pour ne pas polluer les données de l'appareil.
+            scenario.onActivity(a -> {
+                try {
+                    CharacterSheet s = currentSheet(a);
+                    org.json.JSONObject o = s.toJson();
+                    o.put("spells", new org.json.JSONArray(spellsBefore.get()));
+                    CharacterSheet restored = CharacterSheet.fromJson(o);
+                    s.spells.clear();
+                    s.spells.addAll(restored.spells);
+                    java.lang.reflect.Method persist = MainActivity.class.getDeclaredMethod("persistCurrentCharacter");
+                    persist.setAccessible(true);
+                    persist.invoke(a);
+                } catch (Exception e) {
+                    throw new AssertionError(e);
+                }
+            });
+        }
+        assertEquals(countBefore.get(), (int) getSpellCount());
+    }
+
+    @Test
+    public void recreate_keepsActiveSheetAndFlushesDebouncedSave() throws Exception {
+        AtomicReference<String> idBefore = new AtomicReference<>();
+        AtomicReference<String> originalPlayer = new AtomicReference<>();
+        final String marker = "instrumented-" + SystemClock.uptimeMillis();
+        scenario.onActivity(a -> {
+            try {
+                CharacterSheet s = currentSheet(a);
+                idBefore.set(s.id);
+                originalPlayer.set(s.playerName);
+                s.playerName = marker;
+                java.lang.reflect.Method persist = MainActivity.class.getDeclaredMethod("persistCurrentCharacter");
+                persist.setAccessible(true);
+                persist.invoke(a); // sauvegarde regroupée (différée) : doit être écrite par onPause
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        });
+        scenario.recreate(); // rotation / recréation immédiate, avant l'échéance du regroupement
+        AtomicReference<String> idAfter = new AtomicReference<>();
+        AtomicReference<String> playerAfter = new AtomicReference<>();
+        scenario.onActivity(a -> {
+            try {
+                CharacterSheet s = currentSheet(a);
+                idAfter.set(s.id);
+                playerAfter.set(s.playerName);
+                // Remise en état des données de l'appareil.
+                s.playerName = originalPlayer.get() != null ? originalPlayer.get() : "";
+                java.lang.reflect.Method persist = MainActivity.class.getDeclaredMethod("persistCurrentCharacter");
+                persist.setAccessible(true);
+                persist.invoke(a);
+                java.lang.reflect.Method flush = MainActivity.class.getDeclaredMethod("flushPendingSave");
+                flush.setAccessible(true);
+                flush.invoke(a);
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        });
+        assertEquals("la fiche active survit à la recréation", idBefore.get(), idAfter.get());
+        assertEquals("la modification non encore écrite est sauvegardée par onPause", marker, playerAfter.get());
+    }
+
+    @Test
+    public void hpCalculator_resistanceConsumesTempHpFirst() {
+        AtomicReference<CharacterSheet> ref = new AtomicReference<>();
+        scenario.onActivity(a -> {
+            CharacterSheet s = new CharacterSheet("char_hp_test");
+            s.hpMax = 30;
+            s.hpCurrent = 30;
+            s.hpTemp = 5;
+            ref.set(s);
+            ExtensionDialogs.showHpCalculator(a, s, false, null, null);
+        });
+        onView(withHint("Valeur ou formule : -12, +8, 2d6+3")).inRoot(isDialog())
+                .perform(replaceText("-21"), closeSoftKeyboard());
+        onView(withText(CombatMath.DamageModifier.NORMAL.label)).inRoot(isDialog()).perform(click());
+        onData(allOf(is(instanceOf(String.class)), is(CombatMath.DamageModifier.RESISTANCE.label)))
+                .inRoot(isPlatformPopup()).perform(click());
+        onView(withText("Appliquer")).inRoot(isDialog()).perform(click());
+        // 21 -> 10 (résistance) : 5 absorbés par les PV temporaires, 5 sur les PV.
+        assertEquals(0, ref.get().hpTemp);
+        assertEquals(25, ref.get().hpCurrent);
+    }
+
+    @Test
+    public void headerInitiative_addCombatantAndStartRound() {
+        scenario.onActivity(a -> {
+            try {
+                currentSheet(a).initiativeTracker.reset();
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        });
+        onView(withContentDescription("Initiative")).perform(click());
+        onView(withHint("PNJ / allié")).inRoot(isDialog()).perform(replaceText("Gobelin"), closeSoftKeyboard());
+        onView(withHint("Init.")).inRoot(isDialog()).perform(replaceText("12"), closeSoftKeyboard());
+        onView(withContentDescription("Ajouter le combattant")).inRoot(isDialog()).perform(click());
+        onView(withText("Tour suivant ▶")).inRoot(isDialog()).perform(click());
+        onView(withText("Round 1 — tour de Gobelin")).inRoot(isDialog()).check(matches(isDisplayed()));
+        AtomicInteger round = new AtomicInteger();
+        scenario.onActivity(a -> {
+            try {
+                InitiativeTracker t = currentSheet(a).initiativeTracker;
+                round.set(t.round);
+                t.reset();
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        });
+        assertEquals(1, round.get());
+    }
+
+    private static Object field(MainActivity a, String name) throws Exception {
+        java.lang.reflect.Field f = MainActivity.class.getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(a);
+    }
+
+    private static void invoke(MainActivity a, String method) throws Exception {
+        java.lang.reflect.Method m = MainActivity.class.getDeclaredMethod(method);
+        m.setAccessible(true);
+        m.invoke(a);
+    }
+
+    /** Anti-surcharge : sans malus, rien n'est affiché ; avec malus, un badge compact ouvre le panneau dédié. */
+    @Test
+    public void effects_compactBadgeOpensDedicatedPanel_listHiddenOnSheet() {
+        AtomicReference<java.util.List<String>> saved = new AtomicReference<>();
+        AtomicInteger badgeNone = new AtomicInteger(-1);
+        AtomicInteger badgeWith = new AtomicInteger(-1);
+        AtomicInteger listWith = new AtomicInteger(-1);
+        AtomicReference<String> badgeText = new AtomicReference<>();
+        scenario.onActivity(a -> {
+            try {
+                CharacterSheet s = currentSheet(a);
+                saved.set(new java.util.ArrayList<>(s.conditions));
+                s.conditions.clear();
+                invoke(a, "refreshStatusBand");
+                badgeNone.set(((View) field(a, "btnEffectsBadge")).getVisibility());
+                s.conditions.add("POISONED");
+                s.conditions.add("PRONE");
+                invoke(a, "refreshStatusBand");
+                android.widget.Button badge = (android.widget.Button) field(a, "btnEffectsBadge");
+                badgeWith.set(badge.getVisibility());
+                badgeText.set(badge.getText().toString());
+                listWith.set(((View) field(a, "conditionsScroll")).getVisibility());
+                badge.performClick();
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        });
+        assertEquals(View.GONE, badgeNone.get());
+        assertEquals(View.VISIBLE, badgeWith.get());
+        assertTrue(badgeText.get(), badgeText.get().startsWith("⚠️ 2 malus"));
+        assertEquals("la liste détaillée des malus reste hors de la fiche", View.GONE, listWith.get());
+        onView(withText(EffectsDialogs.PANEL_TITLE)).inRoot(isDialog()).check(matches(isDisplayed()));
+        onView(withText("Fermer")).inRoot(isDialog()).perform(click());
+        scenario.onActivity(a -> {
+            try {
+                CharacterSheet s = currentSheet(a);
+                s.conditions.clear();
+                s.conditions.addAll(saved.get());
+                invoke(a, "refreshStatusBand");
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        });
+    }
+
+    /** Menu ⋮ par rubriques : la liste plate d'actions n'est plus affichée d'un bloc. */
+    @Test
+    public void menu_isGroupedIntoSections() {
+        onView(withText("⋮")).perform(click());
+        onView(withText("Menu D&D Sheet")).inRoot(isDialog()).check(matches(isDisplayed()));
+        onView(withText(startsWith("⚙️ Options & diagnostics"))).inRoot(isDialog()).perform(click());
+        onView(withText(startsWith(EffectsDialogs.OPTIONS_TITLE))).inRoot(isDialog()).check(matches(isDisplayed()));
+        pressBack();
+    }
+
+    private int getSpellCount() {
+        AtomicInteger n = new AtomicInteger();
+        scenario.onActivity(a -> {
+            try {
+                n.set(currentSheet(a).spells.size());
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        });
+        return n.get();
+    }
+}
