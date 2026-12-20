@@ -36,7 +36,7 @@ public class ListFoldingTest {
     @Test
     public void newDeclutterOptions_defaultOn() {
         UiOptions o = new UiOptions();
-        assertTrue(o.isEnabled(UiOptions.Flag.HEADER_ACTIONS));
+        assertFalse("maquette : pas de barre de raccourcis par défaut", o.isEnabled(UiOptions.Flag.HEADER_ACTIONS));
         assertTrue(o.isEnabled(UiOptions.Flag.COLLAPSE_LONG_LISTS));
     }
 }

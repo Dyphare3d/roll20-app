@@ -72,7 +72,7 @@ public class MainFlowsInstrumentedTest {
 
     @Test
     public void compendium_searchFiltersEntries() {
-        onView(withText("📖\nCompendium")).perform(click());
+        onView(withContentDescription("Onglet Compendium")).perform(click());
         onView(withHint("Rechercher (sort, classe, race, objet...)"))
                 .check(matches(isDisplayed()))
                 .perform(replaceText("boule de feu"), closeSoftKeyboard());
@@ -90,7 +90,8 @@ public class MainFlowsInstrumentedTest {
 
     @Test
     public void diceTray_opensAndCloses() {
-        onView(withText("🎲\nDés")).perform(click());
+        // Thème Parchemin : le lanceur de dés est le bouton flottant d20.
+        onView(withContentDescription("Lancer les dés")).perform(click());
         onView(withText("🎲 LANCEUR DE DÉS")).inRoot(isDialog()).check(matches(isDisplayed()));
         pressBack();
         onView(withText("🎲 LANCEUR DE DÉS")).check(doesNotExist());
@@ -174,7 +175,7 @@ public class MainFlowsInstrumentedTest {
 
     @Test
     public void compendium_addSpellToSheet() throws Exception {
-        onView(withText("📖\nCompendium")).perform(click());
+        onView(withContentDescription("Onglet Compendium")).perform(click());
         onView(withHint("Rechercher (sort, classe, race, objet...)"))
                 .perform(replaceText("boule de feu"), closeSoftKeyboard());
         SystemClock.sleep(1500);
@@ -309,7 +310,10 @@ public class MainFlowsInstrumentedTest {
                 throw new AssertionError(e);
             }
         });
-        onView(withContentDescription("Initiative")).perform(click());
+        // Raccourcis d'en-tête masqués par défaut : l'initiative passe par le menu ⋮ → Partie.
+        onView(withText("⋮")).perform(click());
+        onView(withText(startsWith("🎲 Partie"))).inRoot(isDialog()).perform(click());
+        onView(withText("⚔️ Initiative (tracker de combat)")).inRoot(isDialog()).perform(click());
         onView(withHint("PNJ / allié")).inRoot(isDialog()).perform(replaceText("Gobelin"), closeSoftKeyboard());
         onView(withHint("Init.")).inRoot(isDialog()).perform(replaceText("12"), closeSoftKeyboard());
         onView(withContentDescription("Ajouter le combattant")).inRoot(isDialog()).perform(click());
@@ -407,11 +411,23 @@ public class MainFlowsInstrumentedTest {
         AtomicInteger onStats = new AtomicInteger(-1);
         AtomicInteger hasDuplicates = new AtomicInteger(-1);
         AtomicInteger emptyLevel9 = new AtomicInteger(-1);
+        AtomicInteger cardOnStatsRead = new AtomicInteger(-1);
+        AtomicInteger blockOnStatsRead = new AtomicInteger(-1);
         scenario.onActivity(a -> {
+            boolean wasEdit = a.isEditMode;
+            // Mode lecture (défaut) : carte d'identité « parchemin », champs de saisie masqués.
+            a.isEditMode = false;
+            a.switchMobileTab("stats");
+            cardOnStatsRead.set(a.summary.identityCard.getVisibility());
+            blockOnStatsRead.set(a.identityBlock.getVisibility());
+            // Mode édition : champs d'identité sur l'onglet Résumé seulement.
+            a.isEditMode = true;
             a.switchMobileTab("combat");
             onCombat.set(a.identityBlock.getVisibility());
             a.switchMobileTab("stats");
             onStats.set(a.identityBlock.getVisibility());
+            a.isEditMode = wasEdit;
+            a.switchMobileTab("stats");
             hasDuplicates.set(a.headerActionButtons.containsKey("dice") || a.headerActionButtons.containsKey("comp") ? 1 : 0);
             a.currentCharacter.spellSlotsMax[8] = 0;
             a.currentCharacter.spellSlotsUsed[8] = 0;
@@ -419,6 +435,8 @@ public class MainFlowsInstrumentedTest {
             a.spellsTab.refreshSlotCells();
             emptyLevel9.set(a.spellsTab.slotCells[8].getVisibility());
         });
+        assertEquals(View.VISIBLE, cardOnStatsRead.get());
+        assertEquals(View.GONE, blockOnStatsRead.get());
         assertEquals(View.GONE, onCombat.get());
         assertEquals(View.VISIBLE, onStats.get());
         assertEquals(0, hasDuplicates.get());
