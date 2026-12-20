@@ -127,7 +127,7 @@ public final class R20UiFactory {
 
         TextView tv = new TextView(ctx);
         tv.setText(title != null ? title.toUpperCase(java.util.Locale.ROOT) : "");
-        tv.setTextSize(10f);
+        ResponsiveLayout.captionText(tv, 10f);
         tv.setTypeface(null, Typeface.BOLD);
         tv.setTextColor(Parchment.MUTED);
         tv.setGravity(Gravity.CENTER);

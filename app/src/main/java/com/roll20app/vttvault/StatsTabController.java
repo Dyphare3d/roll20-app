@@ -36,7 +36,7 @@ final class StatsTabController {
         col.addView(a.summary.buildStatCards());
 
         GridLayout abilitiesGrid = new GridLayout(a);
-        abilitiesGrid.setColumnCount(ResponsiveLayout.abilityColumns(a.getResources().getConfiguration().screenWidthDp));
+        abilitiesGrid.setColumnCount(ResponsiveLayout.abilityColumns(ResponsiveLayout.widthDp(a), ResponsiveLayout.fontScale(a)));
         for (int i = 0; i < CharacterSheet.ABILITY_KEYS.length; i++) {
             final String key = CharacterSheet.ABILITY_KEYS[i];
             final String label = CharacterSheet.ABILITY_LABELS[i];

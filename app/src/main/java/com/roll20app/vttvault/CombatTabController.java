@@ -78,7 +78,7 @@ final class CombatTabController {
         acShield.addView(a.etAc);
         TextView acLbl = new TextView(a);
         acLbl.setText("CLASSE D'ARMURE");
-        acLbl.setTextSize(8.5f);
+        ResponsiveLayout.captionText(acLbl, 8.5f);
         acLbl.setTypeface(null, Typeface.BOLD);
         acLbl.setTextColor(R20UiFactory.COLOR_MUTED);
         acLbl.setGravity(Gravity.CENTER);
@@ -206,7 +206,9 @@ final class CombatTabController {
         col.addView(hpBox);
 
         LinearLayout hdDsRow = new LinearLayout(a);
-        hdDsRow.setOrientation(LinearLayout.HORIZONTAL);
+        // Côte à côte si la place le permet ; sinon empilées (cases des jets contre la mort jamais rognées).
+        boolean sideBySide = ResponsiveLayout.sideBySide(ResponsiveLayout.widthDp(a), ResponsiveLayout.fontScale(a));
+        hdDsRow.setOrientation(sideBySide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
 
         LinearLayout hdBox = R20UiFactory.createR20Box(a);
         a.etHitDiceTotal = R20UiFactory.createR20Input(a, "Total (ex: 3d8)", InputType.TYPE_CLASS_TEXT, a.isEditMode, s -> {
@@ -280,10 +282,12 @@ final class CombatTabController {
         dsBox.addView(deathRoll);
         R20UiFactory.addBoxFooterTitle(a, dsBox, "Sauvegardes mort");
 
-        LinearLayout.LayoutParams halfLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        LinearLayout.LayoutParams halfLp = sideBySide
+                ? new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+                : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         halfLp.setMargins(R20UiFactory.dp(a, 3), 0, R20UiFactory.dp(a, 3), R20UiFactory.dp(a, 8));
         hdDsRow.addView(hdBox, halfLp);
-        hdDsRow.addView(dsBox, halfLp);
+        hdDsRow.addView(dsBox, new LinearLayout.LayoutParams(halfLp));
         col.addView(hdDsRow);
 
         LinearLayout atkBox = R20UiFactory.createR20Box(a);
@@ -647,18 +651,18 @@ final class CombatTabController {
         condScroll.addView(statusConditionsRow);
         band.addView(condScroll);
 
-        LinearLayout actions = new LinearLayout(a);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
         String[][] defs = {{"💥 Dégâts", "dmg"}, {"💚 Soins", "heal"}, {"🛡 PV temp.", "temp"}, {"⚠️ Effets", "cond"}};
+        List<View> buttons = new java.util.ArrayList<>();
         for (String[] d : defs) {
             Button b = R20UiFactory.createPillButton(a, d[0], Parchment.SURFACE, R20UiFactory.COLOR_INK, Parchment.BORDER);
             b.setOnClickListener(v -> runQuickAction(d[1]));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.setMargins(R20UiFactory.dp(a, 2), 0, R20UiFactory.dp(a, 2), 0);
-            actions.addView(b, lp);
+            buttons.add(b);
         }
+        // 4 colonnes, ou 2 × 2 si le budget texte est faible (petit écran / grande police).
+        LinearLayout actions = ResponsiveLayout.grid(a, buttons,
+                ResponsiveLayout.quickActionColumns(ResponsiveLayout.widthDp(a), ResponsiveLayout.fontScale(a)), 4);
         btnUndoHp = undoButton(a);
-        actions.addView(btnUndoHp);
+        ((LinearLayout) actions.getChildAt(actions.getChildCount() - 1)).addView(btnUndoHp);
         band.addView(actions);
 
         R20UiFactory.addBoxFooterTitle(a, band, "État en jeu");

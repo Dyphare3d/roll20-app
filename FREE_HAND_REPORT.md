@@ -111,3 +111,22 @@ Les animations ont été coupées pendant les tests instrumentés puis remises �
 - **Annulation des PV** : les saisies au clavier dans le champ PV ne créent pas d'étape à chaque frappe. Elles sont regroupées et deviennent l'état de référence de l'action suivante.
 - **Démarrage à froid** : une mesure fiable demande l'appareil physique ; l'émulateur est trop bruité.
 - **Aucun push** : les commits sont locaux sur `design`.
+
+## 8. Adaptation à tous les téléphones (passe suivante)
+
+**Principe** : un « budget texte » = largeur de l'écran (dp) ÷ échelle de police système. Un téléphone de 411 dp en police 200 % se comporte comme un écran de 205 dp ; la mise en page choisit ses colonnes d'après ce budget (`ResponsiveLayout`, règles pures testées).
+
+| Problème constaté (captures émulateur) | Correction |
+|---|---|
+| Police 200 % : cartes du Résumé « Sagess/e passiv/e », « Maîtris/e » | 4 cartes → grille 2 × 2 sous 300 dp de budget |
+| Boutons « Dégât/s », « PV temp. » coupés (onglet Combat et HUD) | 4 boutons → 2 × 2 sous 380 dp de budget (HUD : 3 → 2 colonnes) |
+| 3ᵉ case des jets contre la mort rognée | Cartes dés de vie / jets contre la mort empilées sous 380 dp |
+| Barre du bas : « Compend/ium », « Condi/tions (0) » | Libellés sur une ligne, taille plafonnée à 130 % (le contenu, lui, suit 100 % de la police) |
+| « INITIA/TIVE » coupé | Légendes en capitales plafonnées à 115 % |
+| 320 dp : titre « D&D / Sheet » sur 2 lignes | Logo seul quand le titre ne tient pas sur une ligne |
+| Paysage : en-tête + onglets + barre du bas mangent l'écran | Écran court (< 480 dp de haut) : barre du bas en icônes seules (libellés gardés en description d'accessibilité), en-tête et onglets compactés |
+| Sous-onglets Résumé/Combat/Bio à hauteur fixe | Hauteur minimale tactile, jamais rognée |
+
+Gabarits vérifiés visuellement : 320 dp, 360 dp, 411 dp (police 100 / 130 / 200 %), paysage 914 dp, tablette 800 dp (6 colonnes d'attributs, contenu centré), téléphone réel 384 dp.
+
+**Résultats** : `testDebugUnitTest` 179 tests, 0 échec (dont 9 nouveaux dans `ResponsiveLayoutTest`) ; `assembleDebug` OK ; `lintDebug` « No issues found » ; `connectedDebugAndroidTest` 19/19 ; émulateur et téléphone : installés et lancés, 0 crash / ANR (téléphone : premier affichage 928 ms).

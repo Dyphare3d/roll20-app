@@ -72,12 +72,12 @@ final class CombatHudController {
         tvTemp = label("", 13f, Parchment.INFO_INK, true);
         tvTemp.setGravity(Gravity.CENTER);
         hpCard.addView(tvTemp);
-        LinearLayout hpActions = row();
-        hpActions.addView(action("💥 Dégâts", "dmg"), weight());
-        hpActions.addView(action("💚 Soins", "heal"), weight());
-        hpActions.addView(action("🛡 PV temp.", "temp"), weight());
+        java.util.List<View> hpButtons = java.util.Arrays.asList(
+                action("💥 Dégâts", "dmg"), action("💚 Soins", "heal"), action("🛡 PV temp.", "temp"));
+        int cols = ResponsiveLayout.quickActionColumns(ResponsiveLayout.widthDp(a), ResponsiveLayout.fontScale(a)) >= 4 ? 3 : 2;
+        LinearLayout hpActions = ResponsiveLayout.grid(a, hpButtons, cols, 6);
         btnUndo = CombatTabController.undoButton(a);
-        hpActions.addView(btnUndo);
+        ((LinearLayout) hpActions.getChildAt(hpActions.getChildCount() - 1)).addView(btnUndo);
         hpCard.addView(hpActions, margins(0, 8, 0, 0));
         col.addView(hpCard, margins(0, 0, 0, 10));
 
@@ -228,6 +228,7 @@ final class CombatHudController {
         box.setGravity(Gravity.CENTER_HORIZONTAL);
         box.setMinimumHeight(dp(Parchment.TOUCH_DP + 24));
         TextView t = label(title, 11.5f, Parchment.MUTED, true);
+        ResponsiveLayout.captionText(t, 11.5f);
         t.setGravity(Gravity.CENTER);
         box.addView(t);
         TextView v = label("", 24f, Parchment.INK, false);

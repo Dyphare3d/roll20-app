@@ -43,8 +43,9 @@ final class HeaderController {
         LinearLayout row1 = new LinearLayout(a);
         row1.setOrientation(LinearLayout.HORIZONTAL);
         row1.setGravity(Gravity.CENTER_VERTICAL);
-        row1.setPadding(R20UiFactory.dp(a, Parchment.MARGIN_DP), R20UiFactory.dp(a, 6),
-                R20UiFactory.dp(a, 8), R20UiFactory.dp(a, 6));
+        int vPad = ResponsiveLayout.isShort(ResponsiveLayout.config(a).screenHeightDp) ? 2 : 6;
+        row1.setPadding(R20UiFactory.dp(a, Parchment.MARGIN_DP), R20UiFactory.dp(a, vPad),
+                R20UiFactory.dp(a, 8), R20UiFactory.dp(a, vPad));
 
         android.widget.ImageView logo = new android.widget.ImageView(a);
         logo.setImageResource(R.drawable.ic_logo_dnd_sheet);
@@ -57,8 +58,12 @@ final class HeaderController {
         TextView brandTitle = new TextView(a);
         brandTitle.setText(R.string.app_name);
         brandTitle.setTextColor(Parchment.INK);
-        brandTitle.setTextSize(20f);
+        ResponsiveLayout.chromeText(brandTitle, 20f);
         Parchment.serif(brandTitle);
+        // Petit écran : logo seul (le titre passerait sur deux lignes) ; la place reste réservée.
+        if (!ResponsiveLayout.showBrandTitle(ResponsiveLayout.widthDp(a), ResponsiveLayout.fontScale(a))) {
+            brandTitle.setVisibility(View.INVISIBLE);
+        }
         row1.addView(brandTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         // Badge malus (option) : masqué tant qu'aucune condition n'est active.

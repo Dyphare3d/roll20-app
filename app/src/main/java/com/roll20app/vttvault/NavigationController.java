@@ -59,6 +59,8 @@ final class NavigationController {
 
         LinearLayout nav = new LinearLayout(a);
         nav.setOrientation(LinearLayout.HORIZONTAL);
+        // Écran court (paysage) : icônes seules, barre plus basse ; les libellés restent en contentDescription.
+        boolean compact = ResponsiveLayout.isShort(ResponsiveLayout.config(a).screenHeightDp);
         Object[][] items = {
                 {"fiche", R.string.nav_sheet, R.drawable.ic_nav_sheet},
                 {"spells", R.string.nav_spells, R.drawable.ic_nav_spells},
@@ -69,14 +71,14 @@ final class NavigationController {
             LinearLayout item = new LinearLayout(a);
             item.setOrientation(LinearLayout.VERTICAL);
             item.setGravity(Gravity.CENTER_HORIZONTAL);
-            item.setMinimumHeight(dp(Parchment.TOUCH_DP + 16));
+            item.setMinimumHeight(dp(compact ? Parchment.TOUCH_DP : Parchment.TOUCH_DP + 16));
             item.setClickable(true);
             item.setFocusable(true);
             item.setContentDescription("Onglet " + a.getString((Integer) it[1]));
 
             View indicator = new View(a);
             LinearLayout.LayoutParams indLp = new LinearLayout.LayoutParams(dp(56), dp(3));
-            indLp.bottomMargin = dp(6);
+            indLp.bottomMargin = dp(compact ? 10 : 6);
             item.addView(indicator, indLp);
 
             ImageView icon = new ImageView(a);
@@ -85,9 +87,11 @@ final class NavigationController {
 
             TextView label = new TextView(a);
             label.setText((Integer) it[1]);
-            label.setTextSize(11.5f);
+            // Une seule ligne, taille plafonnée : plus de « Compend-ium » coupé avec une grande police.
+            ResponsiveLayout.chromeText(label, 11.5f);
             label.setGravity(Gravity.CENTER);
-            label.setPadding(0, dp(2), 0, dp(6));
+            label.setPadding(dp(2), dp(2), dp(2), dp(6));
+            if (compact) label.setVisibility(View.GONE);
             item.addView(label);
 
             item.setOnClickListener(v -> onNavClick(key));
@@ -126,19 +130,21 @@ final class NavigationController {
             Button b = new Button(a);
             b.setText(t[1]);
             b.setAllCaps(false);
-            b.setTextSize(13.5f);
+            // Libellé d'interface : une ligne, taille plafonnée ; hauteur minimale tactile, jamais rognée.
+            ResponsiveLayout.chromeText(b, 13.5f);
             b.setTypeface(null, Typeface.BOLD);
-            b.setMinHeight(dp(40));
-            b.setMinimumHeight(dp(40));
+            b.setMinHeight(dp(Parchment.TOUCH_DP - 4));
+            b.setMinimumHeight(dp(Parchment.TOUCH_DP - 4));
             b.setPadding(0, 0, 0, 0);
             b.setStateListAnimator(null);
             b.setOnClickListener(v -> a.switchMobileTab(key));
             ficheChips.put(key, b);
-            bar.addView(b, new LinearLayout.LayoutParams(0, dp(Parchment.TOUCH_DP - 4), 1f));
+            bar.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(12);
+        // Écran court (paysage) : moins d'espace perdu au-dessus du contenu.
+        lp.bottomMargin = dp(ResponsiveLayout.isShort(ResponsiveLayout.config(a).screenHeightDp) ? 6 : 12);
         bar.setLayoutParams(lp);
         ficheTabsBar = bar;
         return bar;

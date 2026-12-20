@@ -73,24 +73,21 @@ final class SummaryController {
         return card;
     }
 
-    /** Rangée de 4 cartes : CA, PV, Bonus de maîtrise, Sagesse passive. */
+    /**
+     * 4 cartes : CA, PV, Bonus de maîtrise, Sagesse passive — sur une rangée, ou en 2 × 2 quand le
+     * budget texte est faible (petit écran ou grande police), pour ne jamais couper les mots.
+     */
     View buildStatCards() {
-        LinearLayout row = new LinearLayout(a);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowLp.bottomMargin = dp(12);
-        row.setLayoutParams(rowLp);
-
-        TextView[] ac = statCard(row, "CA");
+        java.util.List<View> cards = new java.util.ArrayList<>();
+        TextView[] ac = statCard(cards, "CA");
         acValue = ac[0];
         acSub = ac[1];
-        TextView[] hp = statCard(row, "PV");
+        TextView[] hp = statCard(cards, "PV");
         hpValue = hp[0];
         hpSub = hp[1];
-        TextView[] prof = statCard(row, "Bonus\nMaîtrise");
+        TextView[] prof = statCard(cards, "Bonus\nMaîtrise");
         profValue = prof[0];
-        TextView[] passive = statCard(row, "Sagesse\npassive");
+        TextView[] passive = statCard(cards, "Sagesse\npassive");
         passiveValue = passive[0];
 
         ((View) acValue.getParent()).setOnClickListener(v -> a.switchMobileTab("combat"));
@@ -103,10 +100,16 @@ final class SummaryController {
             }
         });
         ((View) hpValue.getParent()).setContentDescription("Points de vie (toucher pour dégâts / soins)");
-        return row;
+        LinearLayout grid = ResponsiveLayout.grid(a, cards,
+                ResponsiveLayout.summaryStatColumns(ResponsiveLayout.widthDp(a), ResponsiveLayout.fontScale(a)), 8);
+        LinearLayout.LayoutParams gridLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gridLp.bottomMargin = dp(12);
+        grid.setLayoutParams(gridLp);
+        return grid;
     }
 
-    private TextView[] statCard(LinearLayout row, String label) {
+    private TextView[] statCard(java.util.List<View> cards, String label) {
         LinearLayout card = new LinearLayout(a);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -136,9 +139,7 @@ final class SummaryController {
         sub.setMaxLines(2);
         card.addView(sub);
 
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        lp.rightMargin = row.getChildCount() < 3 ? dp(8) : 0;
-        row.addView(card, lp);
+        cards.add(card);
         return new TextView[]{value, sub};
     }
 
